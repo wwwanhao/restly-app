@@ -1,0 +1,8 @@
+# 固定原生构建输入的换行符。录音署名按原始字节嵌入 EXE。
+/build.ps1 text eol=lf
+/src/* text eol=lf
+/tests/native/*.cpp text eol=lf
+/assets/windows/tones/*.txt -text whitespace=cr-at-eol
+/assets/windows/tones/*.wav binary
+/assets/windows/*.rlv binary
+/release/*.exe binary

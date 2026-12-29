@@ -1,0 +1,18 @@
+name: 改进建议
+description: 分享一个你希望小憩更好地支持的使用场景。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这条建议会公开。请隐去私人内容。若需询问私密报告渠道，只需提出联系请求，勿写漏洞细节。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 你在什么情况下遇到了不便？
+    validations:
+      required: true
+  - type: textarea
+    id: desired
+    attributes:
+      label: 你希望小憩如何处理？
+      description: 如果暂时没有具体方案，可以留空。

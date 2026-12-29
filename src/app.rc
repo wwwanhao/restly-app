@@ -1,0 +1,50 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include "resource.h"
+
+1 RT_MANIFEST "src/app.manifest"
+APP_ICON ICON "assets/windows/restly.ico"
+PAUSED_ICON ICON "assets/windows/paused.ico"
+ART_BASE RCDATA "assets/windows/seaside.jpg"
+ART_LEDGE RCDATA "assets/windows/seaside-ledge.jpg"
+ART_FIRST RCDATA "assets/windows/seaside-icons.png"
+ART_MORE RCDATA "assets/windows/seaside-more.png"
+FILM_IDLE RCDATA "assets/windows/idle.rlv"
+FILM_PET RCDATA "assets/windows/pet.rlv"
+FILM_WATER RCDATA "assets/windows/water.rlv"
+FILM_EYE RCDATA "assets/windows/eye.rlv"
+FILM_MOVE RCDATA "assets/windows/move.rlv"
+FILM_POSE RCDATA "assets/windows/pose.rlv"
+TONE_FIRST RCDATA "assets/windows/tones/536113.wav"
+402 RCDATA "assets/windows/tones/437337.wav"
+403 RCDATA "assets/windows/tones/262314.wav"
+404 RCDATA "assets/windows/tones/196106.wav"
+405 RCDATA "assets/windows/tones/43760.wav"
+406 RCDATA "assets/windows/tones/202230.wav"
+TONE_CREDITS RCDATA "assets/windows/tones/来源.txt"
+
+1 VERSIONINFO
+ FILEVERSION RESTLY_VERSION_NUMBER
+ PRODUCTVERSION RESTLY_VERSION_NUMBER
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+   BLOCK "080404B0"
+   BEGIN
+     VALUE "FileDescription", "小憩 Restly · 海边小憩\0"
+     VALUE "FileVersion", RESTLY_VERSION_TEXT "\0"
+     VALUE "InternalName", "Restly\0"
+     VALUE "OriginalFilename", "Restly.exe\0"
+     VALUE "ProductName", "小憩 Restly\0"
+     VALUE "ProductVersion", RESTLY_VERSION_TEXT "\0"
+   END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+   VALUE "Translation", 0x804, 1200
+ END
+END

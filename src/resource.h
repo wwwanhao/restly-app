@@ -1,0 +1,17 @@
+#pragma once
+#define RESTLY_VERSION_NUMBER 1,1,0,0
+#define RESTLY_VERSION_TEXT "1.1.0"
+#define APP_ICON 101
+#define PAUSED_ICON 102
+#define ART_BASE 201
+#define ART_LEDGE 202
+#define ART_FIRST 203
+#define ART_MORE 204
+#define FILM_IDLE 301
+#define FILM_PET 302
+#define FILM_WATER 303
+#define FILM_EYE 304
+#define FILM_MOVE 305
+#define FILM_POSE 306
+#define TONE_FIRST 401
+#define TONE_CREDITS 407

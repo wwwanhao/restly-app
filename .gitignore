@@ -1,0 +1,9 @@
+/work/
+/release/
+/preview/
+Restly*.ini
+Restly*.ini.*.tmp
+*.obj
+*.o
+*.pdb
+.vs/
