@@ -7,15 +7,17 @@
 <p align="center">让窗台上的猫提醒你喝水、远眺、起身走走。</p>
 
 <p align="center">
-  <a href="https://github.com/wwwanhao/restly-app/releases"><strong>Windows 便携版下载与校验</strong></a>
+  <a href="https://github.com/wwwanhao/restly-app/releases/latest"><strong>⬇ 下载 Windows 版</strong></a>
   · <a href="CHANGELOG.md">更新记录</a>
 </p>
 
-<p align="center"><sub>Windows 10 / 11 x64 · 免安装 · 离线 · 默认静音</sub></p>
+<p align="center"><sub>Windows 10 / 11 x64 · 免费开源 · 免安装 · 离线运行 · 默认静音</sub></p>
 
 ![小憩主窗口。左侧是海边窗台上打盹的猫，右侧是日常提醒和下一次提醒时间。](docs/images/home.png)
 
-**解压到可写的文件夹，双击 `Restly.exe` 即可。** 想先看一次提醒？点「设置 → 弹窗与声音 → 预览合并提醒」，不会打乱日程。
+**第一次使用**　打开[最新版发布页](https://github.com/wwwanhao/restly-app/releases/latest)，点页面顶部的「下载 Windows 便携版」。把 ZIP 完整解压到可写的文件夹，再双击里面的 `Restly.exe`。
+
+想先看一次提醒？点「设置 → 弹窗与声音 → 预览合并提醒」，不会打乱日程。
 
 ## 一张卡片，按你的节奏处理
 
@@ -32,7 +34,9 @@
 
 ## 使用前想知道的事
 
-**下载与安全**　在本仓库的 Releases 页面选择文件名以 `Windows-x64.zip` 结尾的便携包。如果页面尚无版本，请等待正式发布。GitHub 列出的 Source code 是源码。当前程序未签名，Windows SmartScreen 可能显示警告。请核对下载来源和同一版本的 SHA-256，无法确认时先不要运行。
+**附件里选哪个？**　只需下载以 `Windows-x64.zip` 结尾的便携包。`.sha256` 是校验文件，`Source code` 是给开发者的源码。
+
+**遇到 SmartScreen 提示怎么办？**　小憩目前未签名，Windows 可能显示「Windows 已保护你的电脑」。请先取消运行，确认下载来自 `github.com/wwwanhao/restly-app`，再按下方步骤核对原始 ZIP。若来源不明、校验不符或安全软件报告威胁，请勿运行。请保持系统保护开启。
 
 <details>
 <summary><strong>怎样校验下载的 ZIP？</strong></summary>
