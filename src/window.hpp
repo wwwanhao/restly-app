@@ -111,7 +111,7 @@ void View::button(Canvas& c,Box b,Act type,const Str& text,int id,Button style){
     }else{
         if(over)c.rounded(b,controlRadius,surface);
         color=over?ink:ghost;
-        if(row&&!over&&hoverRow!=id&&focus!=Action{type,id})color=0xafbab6;
+        if(row&&(hoverRow==id||focus==Action{type,id}))color=ink;
     }
     c.text(b,text,row?12:13,color,primary||destructive?FW_BOLD:FW_NORMAL,center);
 }
@@ -131,8 +131,14 @@ void View::content(Canvas& c){
     else if(kind==Kind::Menu)app.paintMenu(c);
     else if(kind==Kind::Editor)app.paintEditor(c);
     else if(kind==Kind::Panel)app.paintPanel(c);
-    for(auto& f:fields)if(GetWindowLongPtrW(f.h,GWL_STYLE)&WS_VISIBLE)
+    for(auto& f:fields)if(GetWindowLongPtrW(f.h,GWL_STYLE)&WS_VISIBLE){
         c.rounded(f.b,controlRadius,f.id==Location?surface:white,GetFocus()==f.h?green:f.id==Location?0:edge);
+        if(f.id==Search){
+            Box b{f.b.x+f.b.w-55,f.b.y+2,53,f.b.h-4};
+            if(app.shelf.query.empty())c.text(b,L"Ctrl+F",12,muted,400,center);
+            else button(c,b,Act::ClearQuery,L"清空");
+        }
+    }
 }
 LRESULT CALLBACK View::proc(HWND wnd,UINT msg,WPARAM wp,LPARAM lp){
     auto view=reinterpret_cast<View*>(GetWindowLongPtrW(wnd,GWLP_USERDATA));
@@ -163,6 +169,13 @@ LRESULT View::message(UINT msg,WPARAM wp,LPARAM lp) {
             if(loading||!lp)return 0;
             if(HIWORD(wp)==EN_KILLFOCUS)acceptField(LOWORD(wp));
             if(HIWORD(wp)==EN_SETFOCUS)focus={};
+            if(HIWORD(wp)==EN_CHANGE&&kind==Kind::Main&&LOWORD(wp)==Search&&app.page==Page::Shelf){
+                app.shelf.query=value(Search);
+                app.shelf.filter(app.library);
+                scroll=0;hover=focus=pressed={};hits.clear();
+            }
+            if(HIWORD(wp)==EN_CHANGE&&kind==Kind::Panel&&app.dialog.purpose==Act::QuoteAdd)
+                app.dialog.error.clear();
             if(HIWORD(wp)==EN_CHANGE && kind==Kind::Editor){
                 app.editorError.clear();app.confirmRemoval=0;
             }
@@ -180,6 +193,17 @@ LRESULT View::message(UINT msg,WPARAM wp,LPARAM lp) {
         case WM_PRINTCLIENT:{
             RECT r{};GetClientRect(win,&r);paint(reinterpret_cast<HDC>(wp),r);return 0;
         }
+        case WM_ENTERSIZEMOVE:moving=true;break;
+        case WM_EXITSIZEMOVE:
+            moving=false;
+            if(kind==Kind::Main&&app.comparingQuote())app.sizeCard();
+            break;
+        case WM_MOVE:
+            // 拖动时等松手再排版。系统快捷键跨屏没有拖动消息，直接跟随。
+            if(kind==Kind::Main&&!moving&&app.comparingQuote()&&!IsIconic(win)&&
+               MonitorFromWindow(win,MONITOR_DEFAULTTONEAREST)!=MonitorFromRect(&app.card.area,MONITOR_DEFAULTTONEAREST))
+                app.sizeCard();
+            break;
         case WM_WINDOWPOSCHANGED:
             castShadow();break;
         case WM_NCDESTROY:{
@@ -187,10 +211,11 @@ LRESULT View::message(UINT msg,WPARAM wp,LPARAM lp) {
             halo.clear();opacity=255;tentativeVolume=-1;
             if(kind==Kind::Main){
                 app.hoverReminder();
+                app.readingPaper.clear();
                 app.animation.backdrop.clear();app.animation.previousScene.clear();app.animation.shown=-2;
             }
             buffer.clear();valid=frameDirty=false;hits.clear();fields.clear();hover=focus=pressed={};
-            tracking=false;switching={};hoverRow=-1;hwnd=nullptr;
+            tracking=moving=false;switching={};hoverRow=-1;hwnd=nullptr;
             SetWindowLongPtrW(win,GWLP_USERDATA,0);
             return DefWindowProcW(win,msg,wp,lp);
         }
@@ -214,6 +239,10 @@ LRESULT View::message(UINT msg,WPARAM wp,LPARAM lp) {
                 if(kind==Kind::Toast)app.card.held=true;
             }
             const int x=dip(GET_X_LPARAM(lp)),y=dip(GET_Y_LPARAM(lp));
+            if(pressed.type==Act::ShelfBar){
+                scrollBy(ShelfTrack(limit,scroll).offset(y-shelfGrab)-scroll);
+                return 0;
+            }
             if(pressed.type==Act::Volume){
                 int level=volumeAt(x);
                 if(tentativeVolume!=level){tentativeVolume=level;redraw();}
@@ -243,6 +272,12 @@ LRESULT View::message(UINT msg,WPARAM wp,LPARAM lp) {
             focus={};pressed=at(dip(GET_X_LPARAM(lp)),dip(GET_Y_LPARAM(lp)));
             if(pressed)redraw();
             if(pressed&&kind!=Kind::Toast)SetCapture(win);
+            if(pressed.type==Act::ShelfBar){
+                const ShelfTrack bar(limit,scroll);
+                int y=dip(GET_Y_LPARAM(lp));
+                shelfGrab=y>=bar.top&&y<bar.top+bar.thumb?y-bar.top:bar.thumb/2;
+                if(y-shelfGrab!=bar.top)scrollBy(bar.offset(y-shelfGrab)-scroll);
+            }
             if(pressed.type==Act::Volume){
                 tentativeVolume=volumeAt(dip(GET_X_LPARAM(lp)));
                 app.chime.stop();redraw();
@@ -252,6 +287,7 @@ LRESULT View::message(UINT msg,WPARAM wp,LPARAM lp) {
             Action item=pressed;pressed={};if(item)redraw();
             tentativeVolume=-1;
             if(GetCapture()==win)ReleaseCapture();
+            if(item.type==Act::ShelfBar)return 0;
             if(item.type==Act::Volume){
                 app.changeVolume(volumeAt(dip(GET_X_LPARAM(lp))));return 0;
             }
@@ -308,14 +344,15 @@ void View::fit(HMONITOR monitor,RECT pos,int dpi){
     SetWindowPos(hwnd,nullptr,x,y,width,height,SWP_NOACTIVATE|SWP_NOZORDER);
     for(auto& f:fields){
         auto b=f.b;int pad=fieldPadding(f.id,b);
-        SetWindowPos(f.h,nullptr,px(b.x+9),px(b.y+pad),px(b.w-18),px(b.h-pad*2),SWP_NOACTIVATE|SWP_NOZORDER);
+        SetWindowPos(f.h,nullptr,px(b.x+9),px(b.y+pad),px(fieldWidth(f.id,b)),px(b.h-pad*2),SWP_NOACTIVATE|SWP_NOZORDER);
         SendMessageW(f.h,WM_SETFONT,WPARAM(app.art.font(px(f.id==Location?13:14),400)),TRUE);
     }
-    if(kind==Kind::Panel)fitLocation();
+    if(kind==Kind::Panel){fitLocation();fitExcerpt();}
     shape();redraw();
 }
 void View::focusStep(int direction){
     auto all=hits;
+    all.erase(std::remove_if(all.begin(),all.end(),[](const Hit& h){return h.a.type==Act::ShelfBar;}),all.end());
     for(auto& f:fields)if(IsWindowVisible(f.h))all.push_back({f.b,{Act::Input,f.id}});
     if(all.empty())return;
     std::stable_sort(all.begin(),all.end(),[this](const Hit& a,const Hit& b){
@@ -332,7 +369,52 @@ void View::focusStep(int direction){
         auto child=input(next.id);SetFocus(child);SendMessageW(child,EM_SETSEL,0,-1);
     }else {SetFocus(hwnd);focus=next;redraw();}
 }
+bool View::shelfKey(HWND target,UINT key){
+    const auto& items=app.shelf.results;
+    const int n=int(items.size()),rows=reading::Shelf::pageSize;
+    const bool search=target==input(Search);
+    if(search&&key==VK_RETURN){
+        if(n)action({Act::QuoteSelect,items[std::min(scroll,n-1)]});
+        return true;
+    }
+    const bool page=key==VK_PRIOR||key==VK_NEXT;
+    if(!n||(!page&&key!=VK_DOWN&&key!=VK_UP&&key!=VK_HOME&&key!=VK_END))return false;
+    // 从搜索框按下进入首条结果。上键留给编辑框，不绕到本页末行。
+    if(search&&(key==VK_UP||key==VK_HOME||key==VK_END))return false;
+    bool row=!search&&(focus.type==Act::QuoteSelect||focus.type==Act::Star||
+             (focus.id&&(focus.type==Act::QuoteAdd||focus.type==Act::QuoteDelete)));
+    if(!row&&!search&&focus&&!page)return false;
+    int index=row?int(std::find(items.begin(),items.end(),focus.id)-items.begin()):scroll;
+    if(key==VK_UP&&row&&index==0){
+        SetFocus(input(Search));return true;
+    }
+    int next=key==VK_HOME?0:key==VK_END?n-1:page?index+(key==VK_NEXT?rows:-rows):
+             row?index+(key==VK_DOWN?1:-1):key==VK_DOWN?scroll:scroll+rows-1;
+    next=std::clamp(next,0,n-1);
+    limit=std::max(0,n-rows);
+    if(page)scroll=std::clamp(scroll+(key==VK_NEXT?rows:-rows),0,limit);
+    scroll=std::clamp(scroll,std::max(0,next-rows+1),std::min(limit,next));
+    SetFocus(hwnd);
+    focus={row?focus.type:Act::QuoteSelect,items[next]};
+    hover={};redraw();UpdateWindow(hwnd);
+    return true;
+}
 bool View::dispatchKey(HWND target,UINT key){
+    if(pressed.type==Act::ShelfBar){
+        if(key==VK_ESCAPE){ReleaseCapture();pressed={};redraw();}
+        return true;
+    }
+    if(kind==Kind::Main&&(app.page==Page::Reading||app.page==Page::Shelf)){
+        if(key=='F'&&GetKeyState(VK_CONTROL)<0){
+            if(app.page==Page::Reading)action({Act::Shelf,reading::Shelf::All});
+            if(auto field=input(Search)){SetFocus(field);SendMessageW(field,EM_SETSEL,0,-1);}
+            return true;
+        }
+        if(key==VK_ESCAPE&&app.page==Page::Shelf&&!app.shelf.query.empty()){
+            action({Act::ClearQuery});return true;
+        }
+        if(app.page==Page::Shelf&&shelfKey(target,key))return true;
+    }
     if(pressed.type==Act::Volume){
         if(key==VK_ESCAPE){ReleaseCapture();pressed={};tentativeVolume=-1;redraw();}
         return true;
@@ -344,9 +426,18 @@ bool View::dispatchKey(HWND target,UINT key){
         return true;
     }
     if(key==VK_TAB){focusStep(GetKeyState(VK_SHIFT)<0?-1:1);return true;}
+    if(kind==Kind::Main&&target==hwnd&&focus.type==Act::Shelf&&app.page==Page::Shelf&&
+       (key==VK_LEFT||key==VK_RIGHT)){
+        int n=reading::Shelf::TabCount;
+        action({Act::Shelf,(app.shelf.tab+(key==VK_LEFT?n-1:1))%n});return true;
+    }
+    if(kind==Kind::Main&&target==hwnd&&focus.type==Act::Nav&&!isSettings(app.page)&&
+       (key==VK_LEFT||key==VK_RIGHT)){
+        action({Act::Nav,int(app.page==Page::Reading?Page::Home:Page::Reading)});return true;
+    }
     if(kind==Kind::Main&&target==hwnd&&focus.type==Act::Nav&&isSettings(app.page)&&
        (key==VK_LEFT||key==VK_RIGHT)){
-        const int first=int(Page::Look),last=int(Page::General);
+        const int first=int(Page::Look),last=int(Page::Books);
         int next=focus.id+(key==VK_RIGHT?1:-1);
         action({Act::Nav,next>last?first:next<first?last:next});
         return true;
@@ -366,6 +457,7 @@ bool View::dispatchKey(HWND target,UINT key){
     }
     if(target!=hwnd){
         if(key==VK_RETURN){
+            if(target==input(Excerpt)&&GetKeyState(VK_CONTROL)>=0)return false;
             if(target==input(Note)&&GetKeyState(VK_SHIFT)<0)return false;
             if(kind==Kind::Panel){app.closePanel(true);return true;}
             if(kind==Kind::Editor)action({Act::Save});
@@ -383,6 +475,9 @@ bool View::dispatchKey(HWND target,UINT key){
         return true;
     }
     if(kind==Kind::Menu && (key==VK_UP||key==VK_DOWN)){focusStep(key==VK_UP?-1:1);return true;}
+    if(limit&&(key==VK_UP||key==VK_DOWN)&&kind==Kind::Main&&(app.page==Page::Reading||app.page==Page::Shelf)){
+        scrollBy(key==VK_UP?-1:1);return true;
+    }
     if(limit&&(key==VK_PRIOR||key==VK_NEXT)){scrollBy(key==VK_PRIOR?-4:4);return true;}
     return false;
 }
@@ -394,13 +489,14 @@ void View::scrollBy(int amount){
 }
 void View::action(Action a){
     app.sample();
+    if(a.type>=Act::Read){app.bookAction(*this,a);return;}
     auto t=app.tasks.find(a.id);
     if((a.type==Act::Toggle||a.type==Act::TogglePref)&&app.motion()){switching=a;switchAt=GetTickCount64();}
     switch(a.type){
         case Act::Minimize:case Act::Close:SendMessageW(hwnd,WM_CLOSE,0,0);return;
         case Act::Settings:
-            if(kind==Kind::Menu){close();app.openMain(true);return;}
-            app.navigate(Page::Look);break;
+            if(kind==Kind::Menu){close();app.openMain(Act::Settings);return;}
+            app.navigate(app.page==Page::Reading||app.page==Page::Shelf?Page::Books:Page::Look);break;
         case Act::Exit:app.shutdown();return;
         case Act::Plan:app.navigate(Page::Plan);break;
         case Act::Back:app.goBack();break;
@@ -441,11 +537,10 @@ void View::action(Action a){
         case Act::Test:app.notify({a.id},true);return;
         case Act::Preview:app.notify({1,2,3},true);return;
         case Act::Immediate:app.remindNow();return;
+        case Act::RestEyes:app.restEyes();return;
         case Act::LookAway:
             if(app.card.leaving||!app.card.receipt.empty())return;
-            app.card.renew(GetTickCount64());
-            app.card.eyeUntil=app.card.eyeUntil?0:app.card.last+20*second;
-            redraw();return;
+            app.restEyes();return;
         case Act::Mute:{
             auto next=app.config;next.options.sound=!app.prefs.sound;
             if(!app.commitSettings(std::move(next)))return;
@@ -461,6 +556,7 @@ void View::action(Action a){
             app.chime.stop();break;
         }
         case Act::Done:case Act::Skip:case Act::Later:app.decide(a.type,a.id);return;
+        case Act::QuickPause:app.pauseUntil(app.wall+30*minute);return;
         case Act::Pause:
             if(app.time.stopped&Manual)app.pauseUntil(0);
             else app.openMenu(Flyout::Pause);
@@ -499,8 +595,10 @@ void View::action(Action a){
             if(!app.commitSettings(std::move(next)))return;
             app.removeCardItem(app.draft.id);app.cancelEdit();break;
         }
-        case Act::ScrollUp:scrollBy(-1);return;
-        case Act::ScrollDown:scrollBy(1);return;
+        case Act::ScrollUp:case Act::ScrollDown:{
+            int step=kind==Kind::Main&&app.page==Page::Shelf?reading::Shelf::pageSize:1;
+            scrollBy(a.type==Act::ScrollUp?-step:step);return;
+        }
         case Act::SetInterval:close();app.changeInterval(app.intervalId,a.id);return;
         default:break;
     }

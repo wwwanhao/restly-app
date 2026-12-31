@@ -151,22 +151,20 @@ inline bool unpack(const std::string& bytes,Config& dst) {
 }
 } // namespace file
 
-inline Load loadConfig(const std::wstring& path, Config& dst) {
+inline Load readLocal(const std::wstring& path,std::string& data) {
     HANDLE f=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(f==INVALID_HANDLE_VALUE)return GetLastError()==ERROR_FILE_NOT_FOUND?Load::missing:Load::unavailable;
     LARGE_INTEGER n{};
     if(!GetFileSizeEx(f,&n)||n.QuadPart<1||n.QuadPart>1024*1024){ CloseHandle(f); return Load::invalid; }
-    std::string data(size_t(n.QuadPart),'\0');
+    data.assign(size_t(n.QuadPart),'\0');
     DWORD got=0;
     const bool ok=ReadFile(f,data.data(),DWORD(data.size()),&got,nullptr)&&got==data.size();
     CloseHandle(f);
     if(!ok)return Load::unavailable;
-    return file::unpack(data,dst)?Load::ok:Load::invalid;
+    return Load::ok;
 }
-inline bool saveConfig(const std::wstring& path,const Config& c) {
-    auto data=file::pack(c);
-    Config check;
-    if(data.size()>1024*1024||!file::unpack(data,check))return false;
+inline bool writeLocal(const std::wstring& path,const std::string& data){
+    if(data.empty()||data.size()>1024*1024)return false;
     // 由本进程新建独占临时文件。刷盘成功后再替换，失败时保留上次设置。
     const auto part=path+L"."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(GetTickCount64())+L".tmp";
     HANDLE f=CreateFileW(part.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -177,5 +175,16 @@ inline bool saveConfig(const std::wstring& path,const Config& c) {
     if(ok&&MoveFileExW(part.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))return true;
     DeleteFileW(part.c_str());
     return false;
+}
+inline Load loadConfig(const std::wstring& path,Config& dst){
+    std::string data;
+    auto status=readLocal(path,data);
+    if(status!=Load::ok)return status;
+    return file::unpack(data,dst)?Load::ok:Load::invalid;
+}
+inline bool saveConfig(const std::wstring& path,const Config& c){
+    auto data=file::pack(c);
+    Config check;
+    return data.size()<=1024*1024&&file::unpack(data,check)&&writeLocal(path,data);
 }
 } // namespace restly

@@ -25,17 +25,22 @@ Str App::pauseLabel()const{
 void App::drawHero(Canvas& c){
     auto next=tasks.next();
     bool paused=time.stopped,empty=next.ids.empty();
-    const Str title=paused?(time.stopped&Manual?L"手动暂停剩余时间":L"提醒已暂停"):empty?(hasEnabled()?L"暂无提醒":L"提醒已关闭"):L"距离下次提醒";
-    const Str counter=time.stopped&Manual?duration(prefs.until-wall):empty?L"--:--":duration(next.at-now());
+    Str title=paused?(time.stopped&Manual?L"手动暂停剩余时间":L"提醒已暂停"):empty?(hasEnabled()?L"暂无提醒":L"提醒已关闭"):L"距离下次提醒";
+    Str counter=time.stopped&Manual?duration(prefs.until-wall):empty?L"--:--":duration(next.at-now());
     Str desc=paused?pauseLabel():empty?L"请开启至少一项提醒":(next.later?L"延后至 ":L"")+dueLabel(next.at)+L"　"+names(next.ids);
     if(!paused&&empty&&hasEnabled())desc=L"定时时间都在安静时段内";
+#ifdef RESTLY_TRIAL
+    if(!paused&&empty&&!hasEnabled()){
+        title=L"本地时间";counter=hm(minuteOfDay(wall));desc=L"体验版的健康提醒已关闭";
+    }
+#endif
     c.text({0,49,337,27},title,13,blue,400,center,Face::ui,false,2);
     c.text({0,67,337,83},counter,counter.size()>5?55:63,blue,300,center,Face::counter);
     c.text({9,151,319,24},desc,12,0x215065,400,center);
     bool manual=time.stopped&Manual;
     const Box b{manual?117:109,190,manual?103:119,33};
     c.lift(b,17);
-    c.rounded(b,17,white,paper,main.hot(Act::Pause)?238:152);
+    c.rounded(b,17,manual?0xe7f4ee:white,paper,main.hot(Act::Pause)?238:manual?213:152);
     if(manual)c.triangle(b.x+20,206,blue);else c.pause(b.x+21,206,blue);
     c.text({b.x+30,190,58,33},manual?L"恢复提醒":L"暂停提醒",12,blue,400,center);
     if(!manual)c.chevron(208,206,blue);
@@ -48,7 +53,18 @@ void App::paintMain(Canvas& c){
     c.restore(state);
     drawHero(c);
     const bool settings=isSettings(page);
-    if(settings||page==Page::Plan){
+    if(page==Page::Home||page==Page::Reading){
+        for(int i=0;i<2;++i){
+            const int id=int(i?Page::Reading:Page::Home);
+            const Box b{367+69*i,14,69,31};
+            bool on=int(page)==id;
+            main.add(b,Act::Nav,id);
+            if(main.hot(Act::Nav,id))c.rounded(b,9,foam);
+            if(on)c.fill({b.x+16,b.y+b.h+1,b.w-32,2},green);
+            c.text(b,i?L"拾句":L"提醒",14,on?green:muted,on?FW_BOLD:FW_NORMAL,center);
+        }
+    }
+    if(settings||page==Page::Plan||page==Page::Shelf){
         const Box back{364,13,settings?66:94,34};
         const bool over=main.hot(Act::Back);
         main.add(back,Act::Back);
@@ -56,7 +72,17 @@ void App::paintMain(Canvas& c){
         const auto color=over?ink:muted;
         c.line(374,30,387,30,color,1.1f);
         c.line(374,30,380,24.5f,color,1.1f);c.line(374,30,380,35.5f,color,1.1f);
-        c.text({395,13,back.w-32,34},settings?L"返回":L"返回提醒",13,color);
+        c.text({395,13,back.w-32,34},settings?L"返回":page==Page::Shelf?L"返回拾句":L"返回提醒",13,color);
+    }
+    if(page==Page::Reading){
+        const bool paired=comparingQuote(),open=card.previewingQuote()||paired,over=main.hot(Act::QuotePreview);
+        Box b{564,11,102,33};
+        main.add(b,Act::QuotePreview);
+        if(over&&main.pressed.type==Act::QuotePreview&&motion())++b.y;
+        c.rounded(b,controlRadius,over?mistHover:foam);
+        if(open)c.fill({b.x+15,b.y+13,7,7},green);
+        else c.triangle(b.x+19,b.y+16,green);
+        c.text({b.x+31,b.y,59,b.h},paired?L"收起弹窗":open?L"收起预览":L"弹窗预览",13,green,400,center);
     }
     if(!settings){
         Box b{676,11,69,33};
@@ -74,10 +100,14 @@ void App::paintMain(Canvas& c){
     main.add({766,12,31,31},Act::Minimize);main.add({798,12,31,31},Act::Close);
     if(page==Page::Plan)paintPlan(c);
     else if(page==Page::Home)paintList(c);
+    else if(page==Page::Reading)paintReading(c);
+    else if(page==Page::Shelf)paintShelf(c);
     else paintSettings(c);
     if(!notice.empty()&&!soundNotice){
-        c.rounded({368,479,444,47},9,saveWarning?0xfff1ea:foam);
-        c.text({375,479,430,47},notice,13,saveWarning?warning:green,400,center);
+        bool compact=page==Page::Reading||page==Page::Shelf||page==Page::Books;
+        const int y=compact?49:479,h=compact?26:39;
+        c.rounded({368,y,444,h},9,saveWarning?0xfff1ea:foam);
+        c.text({375,y,430,h},notice,13,saveWarning?warning:green,400,center);
     }
 }
 static constexpr Box reminderRow(int slot){return {370,127+slot*87,442,87};}
@@ -176,7 +206,7 @@ void App::paintPlan(Canvas& c){
         c.text({401,y-18,128,36},dueLabel(r.at),21,i?ink:green,i?400:FW_BOLD,left,Face::number);
         if(r.later)c.text({535,y-17,150,34},L"包含延后提醒",13,amber);
         if(!i&&!undo&&!time.stopped){
-            main.button(c,{712,y-17,96,34},Act::SkipAhead,L"　 跳过这轮",0,Button::Secondary);
+            main.button(c,{712,y-17,96,34},Act::SkipAhead,L"　 跳过本轮",0,Button::Secondary);
             c.triangle(730,y,ink,true);
         }
         int x=397;

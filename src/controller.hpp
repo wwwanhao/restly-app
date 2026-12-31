@@ -83,6 +83,7 @@ void App::tick(){
     if(chime.ends&&(clock>=chime.ends||!audioAllowed()))chime.stop();
     if(confirmRemoval && clock>=confirmRemoval){confirmRemoval=0;editorError.clear();editor.redraw();}
     if(noticeUntil && clock>=noticeUntil){notice.clear();noticeUntil=0;saveWarning=false;main.redraw();}
+    if(bookNoticeUntil&&clock>=bookNoticeUntil){bookNoticeUntil=0;bookNotice.clear();toast.redraw();main.redraw();}
     if(prev!=time.stopped){
         reportedStops=time.stopped;
         if(time.stopped)hideCard(true);
@@ -99,11 +100,12 @@ void App::tick(){
             const Ms input=GetLastInputInfo(&info)?stamp-(DWORD(stamp)-info.dwTime):-1;
             hold=gate.hold(stamp,input,left);
         }else gate={};
-        if(!hold&&left<=0){
+        if(!hold&&!next.ids.empty()&&left<=0&&!readingBusy(clock)){
             auto ids=tasks.collect(now());
             if(!ids.empty()){notify(ids,false,true);refresh();}
         }
     }else gate={};
+    quoteTick();
     if(undo&&!tasks.undoTime(now()))refresh();
     bool hidden=main.visible()&&obscured(main.hwnd);
     if(covered!=hidden){covered=hidden;main.redraw();toast.redraw();}
@@ -116,6 +118,9 @@ void App::tick(){
     // 接近到期、手动恢复和安静时段边界时，按实际剩余毫秒唤醒。
     Ms wait=main.visible()||menu.visible()||clock<tipUntil?1000:10000;
     if(toast.visible())wait=std::min<Ms>(wait,1000);
+    if(bookNoticeUntil>clock)wait=std::min(wait,bookNoticeUntil-clock);
+    if(readingClock.due>wall)wait=std::min(wait,readingClock.due-wall);
+    else if(readingClock.due)wait=std::min<Ms>(wait,250); // 只有等待输入停顿时才保留已到期的时刻
     if(chime.ends)wait=std::min<Ms>(wait,200);
     if(time.stopped&(Idle|Full))wait=std::min<Ms>(wait,1500);
     if(noticeUntil>clock)wait=std::min(wait,noticeUntil-clock);
@@ -155,44 +160,64 @@ void App::changePage(PageState target){
     // Esc 也会离开数字输入框，先走与鼠标点击相同的校验和保存路径。
     if(main.hwnd&&IsChild(main.hwnd,GetFocus()))SetFocus(main.hwnd);
     hoverReminder();
+#ifndef RESTLY_TRIAL
     if(target.page==Page::General)loginState=login::inspect(login::shortcut()).state;
+#endif
+    setDeepReading(false);
     page=target.page;
+    if(page==Page::Reading)shelf.remember(shelf.active(library));
+    else readingPaper.clear();
+    if(page==Page::Shelf)shelf.filter(library);
     main.scroll=target.scroll;main.limit=0;main.focus=target.focus;main.hover={};
     main.hits.clear();
     main.buildFields();
 }
 void App::navigate(Page target){
     if(page==target)return;
-    const PageState origin{page,main.scroll,main.focus};
+    const PageState origin{page,deepReading?passageScroll:main.scroll,main.focus};
     // 只有首页 → 日程 → 设置两层。设置分组互切时保留最初的来源。
     if(target==Page::Plan)beforePlan=origin;
     if(isSettings(target)&&!isSettings(page))beforeSettings=origin;
     Action focus{};
-    if(main.focus)focus=isSettings(page)?Action{Act::Nav,int(target)}:Action{Act::Back};
+    if(main.focus)focus=(isSettings(page)&&isSettings(target))||target==Page::Reading||target==Page::Home
+                          ?Action{Act::Nav,int(target)}:Action{Act::Back};
     changePage({target,0,focus});
 }
 void App::goBack(){
     if(isSettings(page))changePage(beforeSettings);
     else if(page==Page::Plan)changePage(beforePlan);
+    else if(page==Page::Reading&&deepReading)bookAction(main,{Act::DeepRead});
+    else if(page==Page::Reading&&shelf.returnScroll>=0)bookAction(main,{Act::Shelf});
+    else if(page==Page::Reading)changePage({Page::Home});
+    else if(page==Page::Shelf)changePage({Page::Reading});
 }
-void App::openMain(bool toSettings){
+void App::openMain(Act target){
     if(panel.hwnd){SetForegroundWindow(panel.hwnd);return;}
     if(editor.hwnd){SetForegroundWindow(editor.hwnd);return;}
-    if(!main.hwnd){
+    const bool opening=!main.hwnd;
+    if(opening){
         sample();
         main.open(L"小憩 Restly",nearCursor(),{CW_USEDEFAULT,CW_USEDEFAULT},nullptr,false);
         if(!main.hwnd)return;
         covered=false;
         beforePlan={};beforeSettings={};
-        changePage({toSettings?Page::Look:Page::Home});
         toast.redraw();
-    }else if(toSettings&&!isSettings(page))navigate(Page::Look);
+    }
+    // 在主窗首次绘制前选好内容，避免从托盘点开深读时先闪过首页。
+    if(target==Act::Read||target==Act::DeepRead){
+        changePage({Page::Reading});
+        setDeepReading(target==Act::DeepRead);
+        passageScroll=0;
+        main.redraw();
+    }else if(opening)changePage({target==Act::Settings?Page::Look:Page::Home});
+    else if(target==Act::Settings&&!isSettings(page))navigate(Page::Look);
     main.show();
     tick();
 }
 void App::closeMain(){
     if(editor.hwnd||panel.hwnd)return;
     menu.close();
+    setDeepReading(false);
     main.close();toast.redraw();
     tick();
 }
@@ -201,7 +226,11 @@ static NOTIFYICONDATAW trayData(App& app){
     n.cbSize=sizeof(n);n.hWnd=app.host;n.uID=1;
     n.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_SHOWTIP;
     n.uCallbackMessage=trayEvent;n.hIcon=app.time.stopped?app.pausedIcon:app.icon;
+#ifdef RESTLY_TRIAL
+    Str content=L"小憩 · 桌面体验版\n";
+#else
     Str content=L"小憩 · ";
+#endif
     if(app.time.stopped){
         if(!(app.time.stopped&(Locked|Asleep|Full|Idle)))content+=L"已暂停\n";
         content+=app.pauseLabel();
@@ -276,7 +305,13 @@ LRESULT App::event(UINT msg,WPARAM wp,LPARAM lp){
       case trayStatus:return trayAdded?1:0;
       case WM_DISPLAYCHANGE:refit();tick();return 0;
       case WM_TIMECHANGE:case WM_SETTINGCHANGE:
-        if(msg==WM_TIMECHANGE){wall=0;gate={};}
+        if(msg==WM_TIMECHANGE){
+            wall=0;gate={};
+            if(library.fixed){
+                auto stamp=utcTime();
+                readingClock.start(library,stamp,localFromUtc(stamp)/day,false);
+            }
+        }
         if(msg==WM_SETTINGCHANGE && wp==SPI_SETWORKAREA)refit();
         allowMotion=animationsAllowed();tick();return 0;
       case WM_WTSSESSION_CHANGE:
@@ -303,6 +338,18 @@ LRESULT App::event(UINT msg,WPARAM wp,LPARAM lp){
 }
 void App::start(bool silent){
     const auto status=loadConfig(configFile,config);
+#ifdef RESTLY_TRIAL
+    // 与旧版并行试用时，避免重复推送。已经保存的试用偏好优先。
+    for(auto name:{L"Local\\Restly.Seaside.1.BF12DAB9",L"Local\\Restly.Seaside.ReadTrial.1"}){
+        auto live=OpenMutexW(SYNCHRONIZE,FALSE,name);
+        if(!live)continue;
+        CloseHandle(live);
+        if(status==Load::missing)for(auto& task:tasks.items)task.on=false;
+        // 提醒和拾句分文件保存。下方 load 只在有有效拾句设置时覆盖此默认值。
+        library.enabled=false;
+        break;
+    }
+#endif
     if(status==Load::invalid){
         const Str backup=configFile+L".bak-"+num(utcTime());
         writing=MoveFileExW(configFile.c_str(),backup.c_str(),MOVEFILE_WRITE_THROUGH)!=FALSE;
@@ -325,6 +372,10 @@ void App::start(bool silent){
     if(!host)return;
     WTSRegisterSessionNotification(host,NOTIFY_FOR_THIS_SESSION);
     sample();
+    auto books=reading::load(readingPath,library);
+    readingWritable=books==Load::missing||books==Load::ok;
+    if(!readingWritable)flash(L"拾句文件无法读取，已保留原件，本次仅可阅读");
+    readingClock.start(library,wall,localFromUtc(wall)/day,silent);
     addTray();
     if(!silent||!writing)openMain();else tick();
 }

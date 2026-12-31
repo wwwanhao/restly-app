@@ -75,8 +75,8 @@ void App::restore(){
 }
 void App::paintSettings(Canvas& c){
     c.text({371,77,125,36},L"设置",22,ink,FW_NORMAL,left,Face::title,false,2);
-    c.rounded({512,76,296,39},14,surface);
-    int tabX=516;
+    c.rounded({452,76,356,39},14,surface);
+    int tabX=456;
     auto tab=[&](Page section,const wchar_t* name,int width){
         const bool active=page==section,over=main.hot(Act::Nav,int(section));
         Box b{tabX,80,width,31};
@@ -86,8 +86,10 @@ void App::paintSettings(Canvas& c){
         tabX+=width;
     };
     tab(Page::Look,L"弹窗与声音",116);
-    tab(Page::Quiet,L"免打扰",86);
-    tab(Page::General,L"通用",86);
+    tab(Page::Quiet,L"免打扰",84);
+    tab(Page::General,L"通用",74);
+    tab(Page::Books,L"拾句",74);
+    if(page==Page::Books){paintReadingPrefs(c);return;}
     auto row=[&](int y,const Str& name,const Str& note,int x=371,int width=334,bool disabled=false){
         c.text({x,y-23,width,23},name,14,disabled?muted:ink,FW_BOLD);
         c.text({x,y,width,23},note,12,disabled?0x718480:muted);
@@ -156,6 +158,10 @@ void App::paintSettings(Canvas& c){
         row(491,L"长时间离开后重新计时",L"离开满 10 分钟，重计护眼和起身的间隔");
         tickBox(491,ResetHealth,prefs.resetAfterAway);
     }else{
+#ifdef RESTLY_TRIAL
+        row(181,L"开机自启动",L"体验版保留正式版的启动设置",371,338);
+        main.toggle(c,768,170,Act::Startup,0,false,true);ruleAt(219);
+#else
         bool unavailable=loginState==login::State::Other||loginState==login::State::Error;
         Str info=loginState==login::State::Other?L"已有同名文件，已保留原件":loginState==login::State::Error?
             L"无法读取启动文件夹":L"登录 Windows 后在系统托盘运行";
@@ -163,13 +169,19 @@ void App::paintSettings(Canvas& c){
         if(loginState==login::State::On)
             main.button(c,{671,164,79,35},Act::Startup,L"更改…",1,Button::Secondary);
         main.toggle(c,768,170,Act::Startup,0,loginState==login::State::On,unavailable);ruleAt(219);
+#endif
         row(258,L"恢复默认设置",L"移除自定义提醒，保留开机自启动选择");
         main.button(c,{722,241,86,35},Act::Defaults,L"恢复默认",0,Button::Secondary);ruleAt(296);
         DrawIconEx(c.dc,c.px(371),c.px(314),bigIcon,c.px(42),c.px(42),0,nullptr,DI_NORMAL);
-        row(335,L"关于小憩 Restly",RESTLY_VERSION_TEXT L"  ·  海边小憩",425,260);
+        row(335,L"关于小憩 Restly",appEdition,425,260);
         main.button(c,{722,318,86,35},Act::Info,L"查看说明",0,Button::Secondary);ruleAt(374);
+#ifdef RESTLY_TRIAL
+        row(413,L"退出体验版",L"正式版和它的提醒不受影响");
+        main.button(c,{712,396,96,35},Act::Exit,L"退出体验版",0,Button::Secondary);
+#else
         row(413,L"退出小憩",trayAdded?L"停止全部提醒并从托盘退出":L"托盘暂不可用，双击程序可以重新打开主窗");
         main.button(c,{722,396,86,35},Act::Exit,L"退出小憩",0,Button::Secondary);
+#endif
     }
 }
 } // namespace restly

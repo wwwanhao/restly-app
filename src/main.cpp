@@ -12,7 +12,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
     using namespace restly;
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     const bool silent=_wcsicmp(args,L"--tray")==0;
-    HANDLE one=CreateMutexW(nullptr,FALSE,L"Local\\Restly.Seaside.1.BF12DAB9");
+    HANDLE one=CreateMutexW(nullptr,FALSE,mutexName);
     if(!one)return 1;
     if(GetLastError()==ERROR_ALREADY_EXISTS){
         if(!silent)for(int tries=0;tries<50;tries++){

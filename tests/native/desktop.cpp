@@ -8,12 +8,13 @@
 #include <functional>
 #include <chrono>
 #include "config.hpp"
+#include "quotes.hpp"
 #include "platform.hpp"
 
 using namespace std;
 static DWORD pid=0;
 static wstring base;
-static const wchar_t* sourceExe=L"release\\Restly.exe";
+static const wchar_t* sourceExe=L"work\\native\\Restly.exe";
 static void require(bool condition,const char* msg){ if(!condition)throw runtime_error(msg); }
 static HWND window(const wchar_t* name){
     HWND h=nullptr;
@@ -118,6 +119,20 @@ static restly::Config readPrefs(){
     restly::Config p;
     require(restly::loadConfig(base+restly::configName,p)==restly::Load::ok,"read test preferences");
     return p;
+}
+// 这两种按键会改变保存文件的长度。先等原子替换，再等窗口处理完写穿操作。
+static void keyAndWaitForSave(HWND target,WPARAM vk,const wstring& path){
+    WIN32_FILE_ATTRIBUTE_DATA before{},after{};
+    require(GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&before),"read size before save");
+    require(target&&PostMessageW(target,WM_KEYDOWN,vk,0),"dispatch save key");
+    for(int i=0;i<100;++i){
+        Sleep(20);
+        if(GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&after)&&after.nFileSizeLow!=before.nFileSizeLow){
+            require(SendMessageTimeoutW(target,WM_NULL,0,0,SMTO_BLOCK,2000,nullptr)!=0,"save handler still busy");
+            return;
+        }
+    }
+    require(false,"keyboard save did not change file size");
 }
 static double scaleOf(HWND h,int width) {
     RECT r{};GetClientRect(h,&r);return double(r.right)/width;
@@ -266,13 +281,12 @@ static void runWindowChecks(){
     openSettings(mainWindow);
     capture(mainWindow,L"look");
     input(mainWindow,103,L"8");
-    PostMessageW(GetDlgItem(mainWindow,103),WM_KEYDOWN,VK_RETURN,0);
-    Sleep(120);
-    require(readPrefs().options.seconds==8,"toast timeout");
+    keyAndWaitForSave(GetDlgItem(mainWindow,103),VK_RETURN,base+restly::configName);
+    require(readPrefs().options.seconds==8,"toast duration was not saved");
     click(mainWindow,787,322);
     require(!readPrefs().options.ambient,"ambient preference");
     click(mainWindow,787,322);
-    click(mainWindow,675,95);
+    click(mainWindow,615,95);
     click(mainWindow,787,380);
     capture(mainWindow,L"quiet");
     require(readPrefs().options.quiet&&!GetDlgItem(mainWindow,105),"quiet hours");
@@ -289,7 +303,7 @@ static void runWindowChecks(){
     require(readPrefs().options.to==420,"quiet end");
     capture(mainWindow,L"quiet-overnight");
     click(mainWindow,787,380);
-    click(mainWindow,761,95);
+    click(mainWindow,692,95);
     capture(mainWindow,L"general");
     click(mainWindow,395,30);
     printf("PASS popup, DND, general preferences\n");
@@ -349,9 +363,9 @@ static void runWindowChecks(){
     auto tray=waitWindow(L"小憩 · 托盘");
     checkShadow(tray);
     captureTrayHeading(tray,L"tray");
-    click(tray,88,178,scaleOf(tray,300));
+    click(tray,267,103,scaleOf(tray,300));
     captureTrayHeading(tray,L"tray-pause");
-    click(tray,132,382,scaleOf(tray,300));
+    click(tray,132,302,scaleOf(tray,300));
     picker=waitWindow(L"暂停到");
     PostMessageW(picker,WM_KEYDOWN,VK_RETURN,0);
     Sleep(180);
@@ -359,7 +373,7 @@ static void runWindowChecks(){
     click(mainWindow,153,205);
     SendMessageW(owner,WM_APP+2,0,WM_CONTEXTMENU);
     tray=waitWindow(L"小憩 · 托盘");
-    click(tray,100,103,scaleOf(tray,300));
+    click(tray,100,183,scaleOf(tray,300));
     card=waitWindow(L"小憩 · 提醒");
     Sleep(230);
     capture(card,L"immediate");
@@ -441,6 +455,21 @@ static void firstLaunch(PROCESS_INFORMATION& process,STARTUPINFOW& si){
     auto elapsed=chrono::duration<double,milli>(chrono::steady_clock::now()-start).count();
     Sleep(800);
     require(!window(L"小憩 · 提醒"),"unexpected first-run notification");
+    capture(w,L"read-first");
+    // 全新目录也应选中「提醒」。检查标签下的选中线，避免体验版误入拾句。
+    {
+        Gdiplus::Bitmap first((base+L"read-first.png").c_str());
+        const double scale=scaleOf(w,842);
+        auto selected=[&](int x){
+            for(int y=int(45*scale);y<=int(49*scale);++y){
+                Gdiplus::Color pixel;
+                require(first.GetPixel(int(x*scale),y,&pixel)==Gdiplus::Ok,"first launch tab pixel");
+                if(pixel.GetGreen()>pixel.GetRed()+40)return true;
+            }
+            return false;
+        };
+        require(selected(401)&&!selected(470),"first launch must open reminders");
+    }
     SendMessageW(w,WM_CLOSE,0,0);
     finish(process);
     WIN32_FIND_DATAW data{};
@@ -508,7 +537,7 @@ static void restartChecks(PROCESS_INFORMATION& process,STARTUPINFOW& si,const ws
     require(!window(L"小憩 · 提醒"),"disabled motion closes immediately");
     openSettings(h);
     click(h,783,221);
-    click(h,761,95);
+    click(h,692,95);
     click(h,763,337);
     auto info=waitWindow(L"关于小憩");
     auto halo=checkShadow(info);
@@ -586,6 +615,7 @@ static void manyItems(PROCESS_INFORMATION& process,STARTUPINFOW& si,const wstrin
     auto& all=cfg.schedule.items;
     for(auto& task:all){task.on=true;task.interval=30;}
     for(int i=5;i<=12;i++)all.push_back({i,L"其他提醒 "+to_wstring(i),L"内容",30,5,true});
+    all.back().name=L"离开椅子去窗边站一会看看远处";
     all.back().note=wstring(100,L'长');
     require(restly::saveConfig(base+restly::configName,cfg),"many reminders");
     wstring args=L"\""+exe+L"\" --tray";
@@ -596,7 +626,7 @@ static void manyItems(PROCESS_INFORMATION& process,STARTUPINFOW& si,const wstrin
     require(host,"many reminders host");
     SendMessageW(host,WM_APP+2,0,WM_CONTEXTMENU);
     auto menu=waitWindow(L"小憩 · 托盘");
-    click(menu,102,101,scaleOf(menu,300));
+    click(menu,102,183,scaleOf(menu,300));
     auto card=waitWindow(L"小憩 · 提醒");double scale=scaleOf(card,392);
     Sleep(350);
     require(window(L"小憩 · 提醒")==card,"merged card opens directly");
@@ -687,14 +717,24 @@ static HWND openTray(){
 }
 static HWND remindNow(){
     auto m=openTray();
-    click(m,100,103,scaleOf(m,300));
+    click(m,100,183,scaleOf(m,300));
     return waitWindow(L"小憩 · 提醒");
 }
 // 在倒计时末尾处理第一项，再让鼠标离开卡片。隔离桌面不移动真实指针。
 static void checkCardTiming(){
     auto h=waitWindow(L"小憩 Restly");
+    auto tray=openTray();
+    click(tray,100,143,scaleOf(tray,300));
+    auto eye=waitWindow(L"小憩 · 提醒");
+    require(GetWindowLongPtrW(eye,GWL_EXSTYLE)&WS_EX_NOACTIVATE,"eye timer took focus");
+    Sleep(400);capture(eye,L"eye-solo");
+    Sleep(18100);require(window(L"小憩 · 提醒")==eye,"eye timer ended early");
+    Sleep(2200);require(!window(L"小憩 · 提醒"),"eye timer should close itself");
     auto card=remindNow();
     auto scale=scaleOf(card,392);
+    RECT round{};GetClientRect(card,&round);
+    require(abs(round.bottom/scale-287)<2,"standalone eye timer consumed the next round");
+    puts("PASS standalone 20 second eye break, silent expiry and no change to next round");
     auto stillOpen=[&](){return window(L"小憩 · 提醒")==card&&IsWindowVisible(card);};
     auto leave=[&](){SendMessageW(card,WM_MOUSELEAVE,0,0);};
     auto expired=[&](){
@@ -839,18 +879,23 @@ static void checkSaveFailure(){
     SendMessageW(h,WM_CLOSE,0,0);
     auto m=openTray();
     const double ms=scaleOf(m,300);
-    click(m,92,182,ms);
     {
         IniLock lock;
-        click(m,90,258,ms);
+        click(m,90,103,ms);
         require(window(L"小憩 · 托盘")==m,"tray-only write failure needs visible feedback");
         require(!window(L"小憩 Restly")&&!readPrefs().options.until,"no hidden pause or forced settings");
         capture(m,L"tray-error");
     }
-    click(m,90,258,ms);
+    click(m,90,103,ms);
     require(!window(L"小憩 · 托盘")&&readPrefs().options.until>0,"retry tray pause");
     m=openTray();
-    click(m,92,143,scaleOf(m,300));
+    const auto until=readPrefs().options.until;
+    require(abs(until-restly::utcTime()-30*restly::minute)<3000,"quick pause should last 30 minutes");
+    capture(m,L"tray-quick-resume");
+    click(m,221,103,scaleOf(m,300));
+    require(IsWindow(m)&&readPrefs().options.until==until,"adjust must not resume early");
+    PostMessageW(m,WM_KEYDOWN,VK_ESCAPE,0);Sleep(150);
+    click(m,92,103,scaleOf(m,300));
     require(!readPrefs().options.until,"retry pause did not resume");
     SendMessageW(window(L"Restly.Host"),WM_APP+1,0,0);
     puts("PASS locked ini preserves input, rolls back toggle and duration, visible tray failure, retry");
@@ -967,13 +1012,13 @@ static void checkPauseMenu(PROCESS_INFORMATION& process,STARTUPINFOW& si,const w
     auto m=openTray();
     RECT r{};GetClientRect(m,&r);
     const double s=scaleOf(m,300);
-    require(abs(r.bottom/s-294)<2,"paused menu height");
+    require(abs(r.bottom/s-374)<2,"paused menu height");
     for(int i=0;i<65&&readPrefs().options.until;i++)Sleep(100);
     require(!readPrefs().options.until,"automatic resume after timed pause");
     Sleep(200);
     captureTrayHeading(m,L"tray-auto-resume");
     GetClientRect(m,&r);
-    require(abs(r.bottom/s-334)<2,"resumed menu must fit the exit row");
+    require(abs(r.bottom/s-414)<2,"resumed menu must fit the exit row");
     SendMessageW(m,WM_CLOSE,0,0);
     const int now=restly::minuteOfDay(restly::utcTime());
     cfg.options.quiet=true;
@@ -998,7 +1043,7 @@ static void checkNavigation(){
     };
     auto traySettings=[&](){
         auto m=openTray();
-        click(m,90,273,scaleOf(m,300));
+        click(m,90,313,scaleOf(m,300));
         require(!window(L"小憩 · 托盘"),"settings closes tray menu");
         return waitWindow(L"小憩 Restly");
     };
@@ -1019,7 +1064,7 @@ static void checkNavigation(){
     require(hit(512,30)==HTCAPTION&&hit(710,30)==HTCLIENT&&hit(781,27)==HTCLIENT,"home drag and buttons");
     key(h,VK_TAB);key(h,VK_RETURN);
     expectText(h,103,L"12");
-    require(hit(392,30)==HTCLIENT&&hit(610,30)==HTCAPTION&&hit(675,95)==HTCLIENT,
+    require(hit(392,30)==HTCLIENT&&hit(610,30)==HTCAPTION&&hit(615,95)==HTCLIENT,
             "back, draggable title bar and settings groups");
     key(h,VK_RETURN);require(!GetDlgItem(h,103),"keyboard back from settings");
     key(h,VK_RETURN);expectText(h,103,L"12"); // focus returned to gear
@@ -1028,14 +1073,15 @@ static void checkNavigation(){
     // 隔离桌面关闭了空闲检测，免打扰页的分钟数为静态文本。
     key(h,VK_RETURN);require(!GetDlgItem(h,103),"enter leaves sound page");
     key(h,VK_LEFT);expectText(h,103,L"12");
-    key(h,VK_LEFT);require(!GetDlgItem(h,103)&&!GetDlgItem(h,104),"wrap left to general");
+    key(h,VK_LEFT);require(!GetDlgItem(h,103)&&!GetDlgItem(h,104),"wrap left to reading settings");
     key(h,VK_RIGHT);expectText(h,103,L"12");
     key(h,VK_RIGHT);require(!GetDlgItem(h,103),"right leaves sound page");
     capture(h,L"nav-selected-quiet");
     key(h,VK_TAB);key(h,VK_SPACE);
     require(!GetDlgItem(h,103)&&!GetDlgItem(h,104),"space selects general");
+    key(h,VK_RIGHT);require(!GetDlgItem(h,103),"right to reading settings");
     key(h,VK_RIGHT);expectText(h,103,L"12");
-    key(h,VK_TAB);key(h,VK_TAB);key(h,VK_TAB);
+    key(h,VK_TAB);key(h,VK_TAB);key(h,VK_TAB);key(h,VK_TAB);
     key(GetDlgItem(h,103),VK_LEFT);expectText(h,103,L"12");
     // 关闭系统动效会减少可聚焦控件，按实际 Tab 顺序走到滑块。
     for(int i=0;i<9&&readPrefs().options.volume==45;i++){
@@ -1050,9 +1096,9 @@ static void checkNavigation(){
     Sleep(150);capture(h,L"nav-scrolled");
     inspectRow(L"远眺护眼");
     openSettings(h);capture(h,L"nav-sound");
-    click(h,675,95);capture(h,L"nav-quiet");
+    click(h,615,95);capture(h,L"nav-quiet");
     require(!GetDlgItem(h,103),"duration field removed on switch");
-    click(h,761,95);capture(h,L"nav-general");
+    click(h,692,95);capture(h,L"nav-general");
     click(h,761,337);auto info=waitWindow(L"关于小憩");
     resume();SendMessageW(host,WM_APP+2,0,WM_CONTEXTMENU);
     require(window(L"关于小憩")==info&&!IsWindowEnabled(h)&&!window(L"小憩 · 托盘"),"panel keeps priority");
@@ -1061,13 +1107,13 @@ static void checkNavigation(){
     click(h,503,504);capture(h,L"nav-plan");
     require(traySettings()==h,"existing window reused");
     expectText(h,103,L"12");
-    click(h,761,95);resume();
+    click(h,692,95);resume();
     require(traySettings()==h&&!GetDlgItem(h,103),"preserve current group while open");
-    click(h,574,95);expectText(h,103,L"12");
+    click(h,514,95);expectText(h,103,L"12");
     key(h,VK_ESCAPE,1L<<30);require(GetDlgItem(h,103),"held Escape should not unwind multiple levels");
     key(h,VK_ESCAPE);capture(h,L"nav-back-plan");
     require(!GetDlgItem(h,103)&&IsWindow(h),"return to plan");
-    openSettings(h);click(h,675,95);click(h,395,30);
+    openSettings(h);click(h,615,95);click(h,395,30);
     key(h,VK_ESCAPE);
     require(IsWindow(h),"plan returns to home after visiting settings twice");
     capture(h,L"nav-back-home");inspectRow(L"远眺护眼");
@@ -1077,7 +1123,7 @@ static void checkNavigation(){
     require(!window(L"小憩 · 托盘")&&!IsWindowEnabled(h)&&!GetDlgItem(h,103),"editor keeps priority");
     expectText(editor,100,L"未保存的草稿");capture(editor,L"nav-draft");
     key(editor,VK_ESCAPE);
-    openSettings(h);click(h,761,95);click(h,813,27);
+    openSettings(h);click(h,692,95);click(h,813,27);
     require(!window(L"小憩 Restly"),"close to tray");
     h=traySettings();expectText(h,103,L"12");capture(h,L"nav-tray");
     key(h,VK_ESCAPE);inspectRow(L"喝水");
@@ -1172,12 +1218,12 @@ static void checkR5(PROCESS_INFORMATION& process,STARTUPINFOW& si,const wstring&
     auto p=readPrefs().options;
     require(!p.sound&&p.tone==2&&p.volume==50,"tone and independent volume in silent mode");
     capture(h,L"tone-selected");
-    m=openTray();click(m,88,218,scaleOf(m,300));
+    m=openTray();click(m,88,263,scaleOf(m,300));
     require(readPrefs().options.sound,"unmute in tray");
     m=openTray();capture(m,L"tray-audio-on");
-    click(m,88,218,scaleOf(m,300));
+    click(m,88,263,scaleOf(m,300));
     require(!readPrefs().options.sound,"mute in tray");
-    click(h,675,95);click(h,782,490);
+    click(h,615,95);click(h,782,490);
     require(!readPrefs().options.resetAfterAway,"away reset off");
     cfg=readPrefs();cfg.options.seconds=3;
     h=restartWith(process,si,exe,cfg);
@@ -1192,17 +1238,17 @@ static void checkR5(PROCESS_INFORMATION& process,STARTUPINFOW& si,const wstring&
     Sleep(380);capture(card,L"mixed-card");
     RECT r{};GetClientRect(card,&r);
     require(abs(r.bottom/scale-332)<2,"3 rows should start open");
-    click(card,290,35,scale);SendMessageW(card,WM_MOUSELEAVE,0,0);
+    click(card,195,202,scale);SendMessageW(card,WM_MOUSELEAVE,0,0);
     Sleep(4200);require(window(L"小憩 · 提醒")==card,"companion must hold auto-dismiss");
     capture(card,L"look-away");
     click(card,32,158,scale);SendMessageW(card,WM_MOUSELEAVE,0,0);
     Sleep(4500);require(window(L"小憩 · 提醒")==card,"unrelated completion interrupted companion");
     capture(card,L"look-away-done-water");
-    Sleep(11300);require(window(L"小憩 · 提醒")==card,"too early after look-away");
+    Sleep(11800);require(window(L"小憩 · 提醒")==card,"too early after look-away");
     capture(card,L"after-look-away");
     Sleep(3900);require(!window(L"小憩 · 提醒"),"unrelated completion restarted companion");
     click(h,430,496);card=waitWindow(L"小憩 · 提醒");
-    Sleep(500);click(card,290,35,scale);click(card,290,35,scale);
+    Sleep(500);click(card,195,202,scale);click(card,195,202,scale);
     SendMessageW(card,WM_MOUSELEAVE,0,0);
     Sleep(3700);require(!window(L"小憩 · 提醒"),"cancel companion and expire merged card");
     puts("PASS 20 second opt-in hold and release, explicit cancellation, merged card silent expiry");
@@ -1262,11 +1308,11 @@ static void runQuietClock(Timer::time_point start,restly::Ms wall,const restly::
     checkBefore(options.until+2000);
     require(!readPrefs().options.until,"manual pause must expire during quiet hours");
     RECT r{};GetClientRect(tray,&r);
-    require(abs(r.bottom/scaleOf(tray,300)-294)<2,"quiet hours should still suppress skip");
+    require(abs(r.bottom/scaleOf(tray,300)-374)<2,"quiet hours should still suppress skip");
     capture(tray,L"quiet-clock-during");
     checkBefore(ends+2000);
     GetClientRect(tray,&r);
-    require(abs(r.bottom/scaleOf(tray,300)-334)<2,"tray should have resumed automatically");
+    require(abs(r.bottom/scaleOf(tray,300)-414)<2,"tray should have resumed automatically");
     capture(tray,L"quiet-clock-resumed");
     SendMessageW(tray,WM_CLOSE,0,0);
     SendMessageW(h,WM_CLOSE,0,0);
@@ -1274,17 +1320,324 @@ static void runQuietClock(Timer::time_point start,restly::Ms wall,const restly::
     capture(card,L"quiet-clock-arrival");
     puts("PASS end of quiet hours, live tray and first real reminder after one active minute");
 }
+// 真实时间与正式消息循环，独立桌面中按住「换一句」跨过两个截止点。
+// 不修改系统时钟、键鼠位置、用户文件或 Windows 登录项。
+static void checkReadingClock(Timer::time_point start){
+    auto h=waitWindow(L"小憩 Restly");
+    click(h,470,29);click(h,708,27);
+    click(h,410,496);
+    auto quote=waitWindow(L"小憩 · 拾句");
+    const auto scale=scaleOf(quote,392);
+    RECT r{};GetClientRect(quote,&r);
+    LPARAM pt=MAKELPARAM(int(311*scale),r.bottom-int(47*scale));
+    click(quote,219,int(r.bottom/scale)-47,scale);
+    SendMessageW(quote,WM_MOUSELEAVE,0,0);
+    Sleep(31500);
+    require(IsWindowVisible(quote),"original expired while reading the guide");
+    click(h,606,420);
+    puts("PASS guide kept the original beyond the 30s deadline with pointer away");
+    while(milliseconds(start)<48000)Sleep(40);
+    require(IsWindow(quote),"quote left before 30s");
+    SendMessageW(quote,WM_LBUTTONDOWN,MK_LBUTTON,pt);
+    puts("Holding Next across 30s lifetime, 60s health deadline and 15s grace");
+    while(milliseconds(start)<77500){
+        require(IsWindow(quote)&&!window(L"小憩 · 提醒"),"card replaced under pressed pointer");
+        Sleep(70);
+    }
+    capture(quote,L"read-held");
+    SendMessageW(quote,WM_LBUTTONUP,0,pt);
+    if(IsWindow(quote))SendMessageW(quote,WM_MOUSELEAVE,0,0);
+    auto health=waitWindow(L"小憩 · 提醒");Sleep(250);
+    require(!window(L"小憩 · 拾句")&&IsWindowVisible(health),"health handover");
+    restly::reading::Library l;
+    require(restly::reading::load(base+restly::reading::filename,l)==restly::Load::ok
+        &&l.current==2&&l.count==0,"switch not applied before handover");
+    capture(health,L"read-handover");
+    require(!window(L"小憩 · 拾句")&&IsWindow(health),"release triggered a second action");
+    printf("PASS reading clock: protected hold, latest passage and health card after release at %.2f ms\n",milliseconds(start));
+}
+static void checkReading(PROCESS_INFORMATION& process,STARTUPINFOW& si,const wstring& exe){
+    using namespace restly::reading;
+    auto saved=[](){
+        Library l;
+        require(load(base+filename,l)==restly::Load::ok,"read isolated library");
+        return l;
+    };
+    auto esc=[](HWND w){PostMessageW(w,WM_KEYDOWN,VK_ESCAPE,0);Sleep(150);};
+    auto h=waitWindow(L"小憩 Restly");
+    click(h,470,29);capture(h,L"read-home");
+    auto unchanged=pack(saved());
+    auto active=activeOf(h);
+    click(h,610,27);
+    auto preview=waitWindow(L"小憩 · 拾句");
+    Sleep(360);capture(preview,L"read-home-popup");capture(h,L"read-previewing");
+    require(activeOf(h)==active&&pack(saved())==unchanged,"home preview changed focus or library");
+    click(h,610,27);Sleep(350);
+    require(!window(L"小憩 · 拾句"),"preview toggle failed to dismiss");
+    click(h,605,420);capture(h,L"read-guide");
+    PostMessageW(h,WM_KEYDOWN,VK_NEXT,0);Sleep(150);capture(h,L"read-guide-scroll");
+    esc(h);capture(h,L"read-guide-back");
+    require(saved().current==openingId&&!saved().count,"guide changed current or charged a slot");
+    click(h,610,27);preview=waitWindow(L"小憩 · 拾句");
+    SendMessageW(h,WM_CLOSE,0,0);
+    require(!window(L"小憩 Restly")&&IsWindow(preview),"expected a popup without the reader");
+    Sleep(350);
+    RECT box{},anchor{};GetClientRect(preview,&box);GetWindowRect(preview,&anchor);
+    const double popupScale=scaleOf(preview,392);
+    click(preview,219,int(box.bottom/popupScale)-47,popupScale);
+    h=waitWindow(L"小憩 Restly");Sleep(350);capture(h,L"read-popup-guide");
+    require(IsWindowVisible(preview)&&pack(saved())==unchanged,"deep reading lost original or charged a slot");
+    RECT reader{},originalBox{},overlap{};
+    GetWindowRect(h,&reader);GetWindowRect(preview,&originalBox);
+    RECT pane=reader;
+    pane.left+=LONG(337*scaleOf(h,842));
+    require(!IntersectRect(&overlap,&pane,&originalBox),"original obscures the guide");
+    require(originalBox.top>=reader.top-1&&originalBox.bottom<=reader.bottom+1,"original not aligned with guide");
+    capture(preview,L"read-original-alongside");
+    const double pairedScale=scaleOf(preview,392);
+    RECT pairedBox{};GetClientRect(preview,&pairedBox);
+    for(int y:{90,int(pairedBox.bottom/pairedScale)-110}){
+        click(preview,165,y,pairedScale);
+        require(IsWindowVisible(preview)&&IsWindowVisible(h)&&pack(saved())==unchanged,
+                "clicking paired text or illustration interrupted comparison");
+    }
+    puts("PASS paired text and artwork ignore clicks without changing library");
+    // 只取两个测试窗口的客户区，按它们在隔离桌面上的实际位置记录对照效果。
+    {
+        RECT bounds{};UnionRect(&bounds,&reader,&originalBox);
+        Gdiplus::Bitmap pair(bounds.right-bounds.left,bounds.bottom-bounds.top,PixelFormat32bppARGB);
+        Gdiplus::Bitmap guide((base+L"read-popup-guide.png").c_str());
+        Gdiplus::Bitmap originalShot((base+L"read-original-alongside.png").c_str());
+        {
+            Gdiplus::Graphics g(&pair);
+            g.Clear(Gdiplus::Color(0,0,0,0));
+            g.DrawImage(&guide,int(reader.left-bounds.left),int(reader.top-bounds.top),int(guide.GetWidth()),int(guide.GetHeight()));
+            g.DrawImage(&originalShot,int(originalBox.left-bounds.left),int(originalBox.top-bounds.top),
+                        int(originalShot.GetWidth()),int(originalShot.GetHeight()));
+        }
+        CLSID png={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
+        require(pair.Save((base+L"read-pair.png").c_str(),&png,nullptr)==Gdiplus::Ok,"comparison capture");
+    }
+    esc(h);
+    require(IsWindowVisible(preview),"escape discarded the original");
+    RECT restored{};GetWindowRect(preview,&restored);
+    require(EqualRect(&anchor,&restored),"original did not return to desktop corner");
+    click(h,605,420);
+    click(preview,363,25,scaleOf(preview,392));Sleep(350);
+    require(!window(L"小憩 · 拾句")&&IsWindowVisible(h),"closing original lost guide");
+    click(h,610,27);preview=waitWindow(L"小憩 · 拾句");
+    GetWindowRect(preview,&originalBox);
+    require(!IntersectRect(&overlap,&pane,&originalBox),"preview from guide covers text");
+    click(h,610,27);Sleep(350);
+    require(!window(L"小憩 · 拾句")&&pack(saved())==unchanged,"closing preview from guide changed library");
+    esc(h);
+    click(h,408,420);require(saved().starred(openingId),"favorite opening passage");
+    puts("PASS preview, side-by-side reading from tray, independent close, back to same quote and unchanged quota");
+    HANDLE lock=CreateFileW((base+filename).c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+    require(lock!=INVALID_HANDLE_VALUE,"hold library open");
+    click(h,750,415);CloseHandle(lock);
+    require(saved().current==openingId&&saved().starred(openingId),"locked library changed");
+    click(h,750,415);require(saved().current==2,"next prose");
+    capture(h,L"read-prose");
+    click(h,408,420);click(h,410,498);
+    capture(h,L"read-shelf");
+    auto original=pack(saved());
+    auto key=[](HWND target,WPARAM vk){
+        if(vk==VK_SPACE)return keyAndWaitForSave(target,vk,base+filename);
+        require(target&&PostMessageW(target,WM_KEYDOWN,vk,0),"dispatch shelf key");
+        Sleep(130);
+    };
+    click(h,643,502);capture(h,L"read-page-two");
+    click(h,766,190);require(saved().starred(anthology()[5].id),"page did not move by five rows");
+    click(h,766,190);click(h,564,501);
+    const auto factor=scaleOf(h,842);
+    auto at=[&](int y){return MAKELPARAM(int(815*factor+.5),int(y*factor+.5));};
+    SendMessageW(h,WM_LBUTTONDOWN,MK_LBUTTON,at(172));
+    SendMessageW(h,WM_MOUSEMOVE,MK_LBUTTON,at(483));
+    SendMessageW(h,WM_LBUTTONUP,0,at(483));Sleep(150);
+    capture(h,L"read-page-last");
+    click(h,767,443);require(saved().starred(anthology().back().id),"drag to last result");
+    click(h,767,443);click(h,815,164);
+    auto search=GetDlgItem(h,113);
+    auto shelfFocus=[&](){
+        GUITHREADINFO info{};info.cbSize=sizeof(info);
+        require(GetGUIThreadInfo(GetWindowThreadProcessId(h,nullptr),&info),"query shelf focus");
+        return info.hwndFocus;
+    };
+    key(search,VK_DOWN);require(shelfFocus()==h,"Down should enter results");
+    key(h,VK_UP);require(shelfFocus()==search,"Up from first result should return to search");
+    key(search,VK_UP);require(shelfFocus()==search,"Up in search moved to the last visible row");
+    key(search,VK_NEXT);key(h,VK_TAB);key(h,VK_SPACE);
+    require(saved().starred(anthology()[5].id),"page key from search");
+    key(h,VK_SPACE);require(pack(saved())==original,"favorite focus lost after page key");
+    key(h,VK_HOME);key(h,VK_DOWN);key(h,VK_DOWN);key(h,VK_SPACE);
+    require(saved().starred(anthology()[2].id),"keyboard move between favorite buttons");
+    key(h,VK_SPACE);require(pack(saved())==original,"keyboard favorite did not toggle");
+    key(GetDlgItem(h,113),VK_DOWN);key(h,VK_DOWN);key(h,VK_RETURN);
+    require(!GetDlgItem(h,113)&&pack(saved())==original,"keyboard open second result");
+    esc(h);expectText(h,113,L"");
+    click(h,601,93);capture(h,L"read-recent");
+    input(h,113,L"密尔 论自由");capture(h,L"read-search");
+    PostMessageW(GetDlgItem(h,113),WM_KEYDOWN,VK_RETURN,0);Sleep(180);
+    require(!GetDlgItem(h,113)&&pack(saved())==original,"revisit mutated queue or history");
+    esc(h);expectText(h,113,L"密尔 论自由");
+    input(h,113,L"密尔 偏取其一");capture(h,L"read-body-search");
+    click(h,451,188);require(!GetDlgItem(h,113),"late match not selectable");
+    click(h,410,498);expectText(h,113,L"密尔 偏取其一");
+    input(h,113,L"摘录中肯定没有这串字00009876");
+    click(h,451,188);require(GetDlgItem(h,113)!=nullptr,"stale search target");
+    esc(h);expectText(h,113,L"");
+    click(h,681,94);capture(h,L"read-stars");click(h,451,188);
+    require(!GetDlgItem(h,113)&&pack(saved())==original,"favorites navigation mutated queue");
+    click(h,708,27);capture(h,L"read-settings");
+    click(h,777,340);click(h,763,440);
+    require(saved().cap==5&&saved().seconds==0,"daily cap and manual dismissal");
+    click(h,783,200);require(!saved().login,"toggle login quote");
+    click(h,783,200);click(h,390,440);
+    require(saved().login&&saved().seconds==-1,"restore adaptive");
+    {
+        auto prior=pack(saved());
+        click(h,756,257);esc(waitWindow(L"添加拾句时间"));
+        require(pack(saved())==prior,"cancel changed quote mode");
+        auto addTime=[&](int x,int quick){
+            click(h,x,x==756?257:298);
+            auto picker=waitWindow(L"添加拾句时间");
+            auto scale=scaleOf(picker,368);
+            click(picker,quick,70,scale);click(picker,299,357,scale);
+            require(!IsWindow(picker),"add fixed quote time");
+        };
+        addTime(756,302);addTime(500,136);addTime(589,218);
+        require(saved().fixed&&saved().daily==vector<int>{630,900,1260},"sort fixed quote times");
+        capture(h,L"read-fixed");
+        auto enabled=pack(saved());
+        click(h,783,145);
+        require(!saved().enabled,"disable automatic quotes");
+        auto disabled=pack(saved());
+        capture(h,L"read-fixed-off");
+        click(h,783,200);click(h,651,257);click(h,407,298);click(h,678,298);click(h,567,340);
+        require(!window(L"添加拾句时间")&&!window(L"修改拾句时间")&&pack(saved())==disabled,
+                "disabled schedule controls still respond");
+        click(h,783,145);
+        require(pack(saved())==enabled,"re-enable lost scheduled times or cap");
+        puts("PASS disabled quote schedule, inactive time controls and restored preferences");
+        click(h,500,298);
+        auto picker=waitWindow(L"修改拾句时间");
+        auto scale=scaleOf(picker,368);
+        click(picker,136,70,scale);click(picker,300,357,scale);
+        require(IsWindow(picker)&&saved().daily.size()==3,"duplicate quote time accepted");
+        click(picker,218,70,scale);click(picker,310,247,scale);
+        capture(picker,L"read-fixed-edit");
+        click(picker,299,357,scale);
+        require(saved().daily==vector<int>{630,901,1260},"edit quote by one minute");
+        click(h,500,298);picker=waitWindow(L"修改拾句时间");
+        click(picker,60,357,scale);
+        require(saved().daily==vector<int>{630,1260},"delete one fixed quote time");
+        click(h,651,257);
+        require(!saved().fixed&&saved().daily==vector<int>{630,1260},"remember inactive times");
+        click(h,756,257);require(saved().fixed,"restore fixed times");
+        click(h,651,257);
+        require(!saved().fixed&&!saved().count,"changing time charged a slot");
+        puts("PASS fixed quote picker: cancel, sort, duplicate, edit, delete, switch modes");
+    }
+    auto before=activeOf(h);
+    click(h,405,495);
+    auto card=waitWindow(L"小憩 · 拾句");
+    Sleep(380);capture(card,L"read-popup");
+    require(activeOf(h)==before&&(GetWindowLongPtrW(card,GWL_EXSTYLE)&WS_EX_NOACTIVATE),"quote took activation");
+    const auto s=scaleOf(card,392);
+    RECT r{};GetClientRect(card,&r);
+    click(card,301,int(r.bottom/s)-48,s);
+    require(saved().current!=2&&saved().count==0,"manual switch charged a slot");
+    click(card,168,98,s);Sleep(160);
+    require(!window(L"小憩 · 拾句"),"popup did not open reader");
+    click(h,777,497);
+    auto e=waitWindow(L"添加摘录");
+    auto se=scaleOf(e,494);
+    click(e,414,397,se);require(IsWindow(e),"blank quote accepted");
+    auto excerpt=anthology()[1].text;
+    input(e,110,(excerpt+L"\r\n"+excerpt+L"\r\n"+excerpt).c_str());
+    input(e,111,L"苏轼");input(e,112,L"《前赤壁赋》");
+    capture(e,L"read-editor");click(e,410,397,se);
+    auto l=saved();int added=l.current;
+    require(!window(L"添加摘录")&&added>=firstPersonal&&l.starred(added)&&l.active().book==L"前赤壁赋","new quote");
+    capture(h,L"read-long");
+    click(h,704,29);click(h,422,496);
+    card=waitWindow(L"小憩 · 拾句");Sleep(380);
+    capture(card,L"read-long-popup");
+    SendMessageW(card,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);
+    Sleep(160);capture(card,L"read-long-scroll");
+    click(card,165,104,scaleOf(card,392));
+    require(!window(L"小憩 · 拾句")&&saved().current==added&&!saved().count,"resume long text");
+    PostMessageW(h,WM_KEYDOWN,VK_NEXT,0);Sleep(130);capture(h,L"read-scrolled");
+    click(h,650,498);e=waitWindow(L"编辑摘录");
+    input(e,110,L"无需保存");esc(e);require(saved().active().text==l.active().text,"cancel lost passage");
+    click(h,650,498);e=waitWindow(L"编辑摘录");
+    input(e,110,L"一行文字\r\n另一行文字");click(e,410,397,se);
+    require(saved().active().text==L"一行文字\n另一行文字","save edited quote");
+    h=restartWith(process,si,exe,readPrefs());
+    auto m=openTray();click(m,93,353,scaleOf(m,300));
+    capture(h,L"read-reopened");
+    click(h,410,498);click(h,741,95);capture(h,L"read-personal");
+    click(h,721,192);e=waitWindow(L"编辑摘录");esc(e);
+    click(h,780,192);
+    auto d=waitWindow(L"删除这则摘录？");click(d,375,175,scaleOf(d,444));
+    auto after=saved();
+    require(after.own.empty()&&!after.starred(added)&&after.starred(openingId)&&after.count==0,"delete custom quote");
+    finish(process);
+    HANDLE deny=CreateFileW((base+filename).c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,0,nullptr);
+    require(deny!=INVALID_HANDLE_VALUE,"block library read");
+    h=launchExample(process,si,exe);
+    CloseHandle(deny);
+    click(h,471,28);click(h,410,420);click(h,753,421);
+    require(pack(saved())==pack(after),"unreadable library overwritten");
+    puts("PASS quotes: main, favorites, cap, login, lifetime, popup, no activation, editor, scroll, restart, tray, deletion, locked save and read-only recovery");
+    finish(process);
+    Library pair;
+    require(pair.put({0,L"没有配套解析的个人摘录。",L"测试",L""}),"create personal passage");
+    pair.select(openingId);
+    pair.bag={firstPersonal,49,2};
+    require(save(base+filename,pair),"save paired reading fixture");
+    h=launchExample(process,si,exe);
+    click(h,470,29);click(h,610,27);
+    auto side=waitWindow(L"小憩 · 拾句");Sleep(360);
+    auto footer=[&](int x){
+        RECT bounds{};GetClientRect(side,&bounds);
+        const double scale=scaleOf(side,392);
+        click(side,x,int(bounds.bottom/scale)-47,scale);
+    };
+    footer(219);
+    auto verifyPair=[&](int id,int remaining){
+        RECT frame{},popup{};
+        require(IsWindowVisible(side)&&GetWindowRect(side,&popup)&&GetWindowRect(h,&frame),"original closed on switch");
+        require(popup.top>=frame.top-1&&popup.bottom<=frame.bottom+1,"switch left comparison mode");
+        require(MonitorFromWindow(h,MONITOR_DEFAULTTONULL)==MonitorFromWindow(side,MONITOR_DEFAULTTONULL),"pair on separate displays");
+        auto state=saved();
+        require(state.current==id&&int(state.bag.size())==remaining&&!state.count,"switch advanced wrong slot");
+    };
+    footer(313);verifyPair(2,2);
+    capture(h,L"read-next-from-popup");capture(side,L"read-original-from-popup");
+    click(h,750,420);verifyPair(49,1);
+    capture(h,L"read-next-from-main");capture(side,L"read-original-from-main");
+    footer(313);Sleep(350);
+    require(!window(L"小憩 · 拾句")&&IsWindowVisible(h)&&saved().current==firstPersonal&&!saved().count,
+            "personal passage did not return to a single reader");
+    capture(h,L"read-next-personal");
+    puts("PASS paired navigation from each window, single advance, no quota, personal passage fallback");
+}
 int wmain(int argc,wchar_t** argv){
     setvbuf(stdout,nullptr,_IONBF,0);
     const bool preview=argc>1&&wstring(argv[argc-1])==L"--preview";
     if(preview){sourceExe=L"work\\native\\preview\\Restly.exe";--argc;}
+    if(argc>=3&&wstring(argv[argc-2])==L"--source"){sourceExe=argv[argc-1];argc-=2;}
     const bool timing=argc>1&&wstring(argv[1])==L"--clock";
     const bool earlyClock=argc>1&&wstring(argv[1])==L"--early-clock";
     const bool quietClock=argc>1&&wstring(argv[1])==L"--quiet-clock";
+    const bool reading=argc>1&&wstring(argv[1])==L"--reading";
+    const bool readingClock=argc>1&&wstring(argv[1])==L"--reading-clock";
     const bool navigation=argc>1&&wstring(argv[1])==L"--navigation";
     const bool cardTiming=argc>1&&wstring(argv[1])==L"--card-timing";
     const bool reliability=argc>1&&wstring(argv[1])==L"--reliability";
-    if(auto mutex=OpenMutexW(SYNCHRONIZE,FALSE,L"Local\\Restly.Seaside.1.BF12DAB9")){
+    if(auto mutex=OpenMutexW(SYNCHRONIZE,FALSE,preview?L"Local\\Restly.Seaside.DesktopTrial.1":L"Local\\Restly.Seaside.1.BF12DAB9")){
         CloseHandle(mutex);puts("An existing instance was left untouched.");return 2;
     }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1303,6 +1656,14 @@ int wmain(int argc,wchar_t** argv){
         // 隔离桌面的合成点击不会更新系统空闲时间，测试不应依赖用户是否在操作电脑。
         cfg.options.idle=false;cfg.options.full=false;
         if(cardTiming){cfg.options.seconds=3;cfg.options.motion=false;}
+        if(reading||readingClock){
+            restly::reading::Library l;l.bag={2};
+            if(readingClock){
+                cfg.schedule.find(1)->interval=1;cfg.options.motion=false;
+                l.seconds=30;
+            }
+            require(restly::reading::save(base+restly::reading::filename,l),"create reading fixture");
+        }
         if(navigation)cfg.schedule.items.push_back({5,L"舒展肩颈",L"导航测试",90,6,true});
         if(reliability){
             cfg.options.seconds=90;
@@ -1336,6 +1697,8 @@ int wmain(int argc,wchar_t** argv){
             checkPausedImmediate(process,si,exe,cfg);
             checkPauseMenu(process,si,exe,cfg);
         }
+        else if(reading)checkReading(process,si,exe);
+        else if(readingClock)checkReadingClock(started);
         else if(navigation)checkNavigation();
         else if(cardTiming)checkCardTiming();
         else if(argc>1&&wstring(argv[1])==L"--r5")checkR5(process,si,exe);
@@ -1346,7 +1709,7 @@ int wmain(int argc,wchar_t** argv){
         else if(quietClock)runQuietClock(started,wall,cfg.options);
         else {runWindowChecks();restartChecks(process,si,exe);manyItems(process,si,exe);}
         finish(process);
-        if(argc==1)firstLaunch(process,si);
+        if(argc==1||reading)firstLaunch(process,si);
     }catch(const exception& ex){
         fprintf(stderr,"FAIL %s Win32 %lu\n",ex.what(),GetLastError());result=1;
     }

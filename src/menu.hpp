@@ -32,7 +32,7 @@ void App::sizeMenu(bool reflow){
     int count=4;
     if(auto t=tasks.find(intervalId))count=int(intervals(*t).size());
     menu.w=tray?300:264;
-    menu.h=tray?(294+(skip?40:0)+(expandedMenu?221:0)):flyout==Flyout::Pause?216:flyout==Flyout::Tone?284:91+40*count;
+    menu.h=tray?(374+(skip?40:0)+(expandedMenu?221:0)):flyout==Flyout::Pause?216:flyout==Flyout::Tone?284:91+40*count;
     menu.scale=fitScale(area,menu.w,menu.h,monitorDpi(mon));
     POINT p=cursor();
     int width=menu.px(menu.w),height=menu.px(menu.h);
@@ -108,26 +108,36 @@ void App::paintMenu(Canvas& c){
     if(tray){
         auto entry=[&](Act a,Str name,Str tail=L""){
             Box b{10,y,280,39};
-            bool disabled=a==Act::Immediate&&next.ids.empty();
+            bool disabled=a==Act::Immediate&&!liveReminder()&&(next.ids.empty()||card.soloEyes());
             if(!disabled)menu.add(b,a);
             if(menu.hot(a))c.rounded(b,controlRadius,surface);
-            const Color tone=menu.hot(a)||a==Act::Immediate||
-                (a==Act::PauseMenu&&expandedMenu)?green:ghost;
+            const Color tone=menu.hot(a)?green:ghost;
             if(a==Act::SkipAhead)c.triangle(32,y+19,tone,true);
-            if(a==Act::Immediate)c.triangle(32,y+19,disabled?0xa8b6b2:tone);
-            if(a==Act::PauseMenu)c.pause(32,y+19,tone);
-            if(a==Act::Pause)c.triangle(32,y+19,tone);
+            if(a==Act::Immediate){
+                Color arrow=disabled?0xa8b6b2:tone;
+                for(int x:{27,34}){
+                    c.line(x,y+14,x+5,y+19,arrow,1.35f);
+                    c.line(x+5,y+19,x,y+24,arrow,1.35f);
+                }
+            }
+            if(a==Act::RestEyes)c.clock(32,y+19,tone);
             if(a==Act::Mute){
-                c.line(29,y+16,35,y+11,tone,1.5f);c.line(35,y+11,35,y+27,tone,1.5f);
-                c.line(35,y+27,29,y+22,tone,1.5f);c.fill({25,y+16,5,7},tone);
-                if(!prefs.sound)c.line(24,y+11,40,y+27,tone,1.5f);
+                c.line(25,y+16,29,y+16,tone,1.2f);c.line(25,y+16,25,y+22,tone,1.2f);
+                c.line(25,y+22,29,y+22,tone,1.2f);c.line(29,y+16,35,y+11,tone,1.2f);
+                c.line(35,y+11,35,y+27,tone,1.2f);c.line(35,y+27,29,y+22,tone,1.2f);
+                if(!prefs.sound)c.line(24,y+11,40,y+27,tone,1.3f);
             }
             if(a==Act::Undo)c.text({23,y,19,39},L"↶",18,tone,400,center,Face::number);
             if(a==Act::Settings)c.gear(32,y+19,tone);
+            if(a==Act::Read)c.text({21,y,22,39},L"\ue82d",16,tone,400,center,Face::symbol);
             if(a==Act::Exit)c.closeIcon(32,y+19,tone);
-            c.text({53,y,139,39},name,14,disabled?subtle:ink);
-            if(a==Act::PauseMenu)c.chevron(267,y+19,tone,expandedMenu?0:1);
-            else c.text({168,y,107,39},tail,13,muted,400,right);
+            c.text({53,y,217,39},name,14,disabled?subtle:ink);
+            if(!tail.empty()){
+                const int x=65+c.textWidth(name,14,FW_NORMAL);
+                if(a==Act::Immediate&&next.ids.size()>1&&c.textWidth(tail,12,FW_NORMAL)>276-x)
+                    tail=dueLabel(next.at)+L" "+names(next.ids,1);
+                c.text({x,y,276-x,39},tail,12,muted,400,right);
+            }
             y+=40;
         };
         bool empty=next.ids.empty();
@@ -142,19 +152,43 @@ void App::paintMenu(Canvas& c){
         }
         c.fill({11,77,278,1},rule);
         y=83;
-        entry(Act::Immediate,L"立即提醒");
-        if(!time.stopped&&!empty){
-            auto undo=tasks.undoTime(now());
-            entry(undo?Act::Undo:Act::SkipAhead,undo?L"撤销跳过":L"跳过下一轮",dueLabel(undo?undo:next.at));
+        const bool manual=time.stopped&Manual;
+        const auto quick=manual?Act::Pause:Act::QuickPause;
+        const int split=manual?178:212;
+        Box primary{10,y,split-10,39},more{split+1,y,289-split,39};
+        c.rounded({10,y,280,39},controlRadius,foam);
+        if(menu.hot(quick))c.rounded(primary,controlRadius,mistHover);
+        if(menu.hot(Act::PauseMenu)||expandedMenu)c.rounded(more,controlRadius,mistHover);
+        if(manual)c.triangle(32,y+19,green);else c.pause(32,y+19,green);
+        c.text({48,y,88,39},manual?L"恢复提醒":L"暂停 30 分钟",14,green,FW_BOLD);
+        if(manual)c.text({185,y,69,39},L"调整时长",12,green,400,center);
+        else{
+            const Str end=wallLabel(resumeTime(prefs,wall+30*minute),wall);
+            c.text({134,y,71,39},end.size()>5?end:L"至 "+end,12,green,400,right);
+            c.text({216,y,53,39},L"更多时长",12,green,400,center);
         }
-        if(time.stopped&Manual)entry(Act::Pause,L"恢复提醒");
-        else entry(Act::PauseMenu,L"暂停提醒");
+        c.fill({split,y+10,1,19},0xc4d9d0);
+        c.chevron(manual?267:277,y+19,green,expandedMenu?0:1);
+        menu.add(primary,quick);menu.add(more,Act::PauseMenu);
+        y+=40;
         int top=y;
         if(expandedMenu){c.rounded({11,y,278,215},controlRadius,surface);y+=221;}
+        entry(Act::RestEyes,card.eyeUntil?L"停止远眺":L"远眺 20 秒",L"不改计划");
+        entry(Act::Immediate,liveReminder()?L"查看当前提醒":L"提前本轮",
+            liveReminder()||empty||card.soloEyes()?L"":dueLabel(next.at)+L" "+names(next.ids));
+        if(!time.stopped&&!empty){
+            auto undo=tasks.undoTime(now());
+            entry(undo?Act::Undo:Act::SkipAhead,undo?L"撤销跳过":liveReminder()?L"跳过下一轮":L"跳过本轮",dueLabel(undo?undo:next.at));
+        }
         entry(Act::Mute,prefs.sound?L"静音":L"开启声音",prefs.sound?tones[prefs.tone]:L"已静音");
         c.fill({15,y+5,270,1},rule);y+=11;
         entry(Act::Settings,L"打开设置");
+        entry(Act::Read,L"最近一句",L"拾句");
+#ifdef RESTLY_TRIAL
+        entry(Act::Exit,L"退出体验版");
+#else
         entry(Act::Exit,L"退出小憩");
+#endif
         if(!expandedMenu)return;
         y=top+8;
     }

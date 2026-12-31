@@ -1,4 +1,4 @@
-// 在一个专用子目录启动自己的发布版副本，不连接用户已经运行的小憩。
+// 在一个专用子目录启动本次构建的副本，不连接用户已经运行的小憩。
 #include <windows.h>
 #include <psapi.h>
 #include <shellapi.h>
@@ -174,16 +174,15 @@ static void pauseTest(Instance& app){
     };
     period("active",15);
     HWND menu=trayMenu(app);
-    menuClick(menu,181);
     auto paused=Clock::now();
-    menuClick(menu,257);
+    menuClick(menu,103);
     restly::Config config;
     check(restly::loadConfig(dir+restly::configName,config)==restly::Load::ok&&config.options.until>0,"pause failed");
     check(!app.window(L"小憩 · 托盘"),"pause menu still open");
     period("paused",30);
     menu=trayMenu(app);
     double frozen=ms(paused);
-    menuClick(menu,142);
+    menuClick(menu,103);
     check(restly::loadConfig(dir+restly::configName,config)==restly::Load::ok&&!config.options.until,"resume failed");
     check(!app.window(L"小憩 · 托盘"),"resume menu still open");
     period("resumed",40);
@@ -198,7 +197,7 @@ static void pauseTest(Instance& app){
 static void notification(Instance& app){
     Log log(app.handle(),L"notification");
     auto a=log.take("before");
-    menuClick(trayMenu(app),103);
+    menuClick(trayMenu(app),183);
     HWND card=app.window(L"小憩 · 提醒");check(card,"immediate card");
     auto b=log.take("open");
     for(int i=1;i<=13;++i){
@@ -276,10 +275,13 @@ int wmain(int argc,wchar_t** argv){
     setvbuf(stdout,nullptr,_IONBF,0);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const wstring mode=argc>1?argv[1]:L"quick";
-    const bool preview=argc>2&&wstring(argv[2])==L"--preview";
+    const bool preview=argc>2&&wstring(argv[argc-1])==L"--preview";
+    if(preview)--argc;
+    const wchar_t* sourceExe=preview?L"work\\native\\preview\\Restly.exe":L"work\\native\\Restly.exe";
+    if(argc>=4&&wstring(argv[argc-2])==L"--source"){sourceExe=argv[argc-1];argc-=2;}
     const bool isolate=mode==L"windows"||mode==L"quick"||mode==L"notification"||mode==L"pause"||mode==L"routine";
     if(!isolate && mode!=L"startup" && mode!=L"idle"){puts("measure [quick | startup | idle | windows | notification | pause | routine]");return 2;}
-    if(auto mutex=OpenMutexW(SYNCHRONIZE,FALSE,L"Local\\Restly.Seaside.1.BF12DAB9")){
+    if(auto mutex=OpenMutexW(SYNCHRONIZE,FALSE,preview?L"Local\\Restly.Seaside.DesktopTrial.1":L"Local\\Restly.Seaside.1.BF12DAB9")){
         CloseHandle(mutex);puts("An existing instance was left untouched.");return 2;
     }
     cores=GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
@@ -290,7 +292,7 @@ int wmain(int argc,wchar_t** argv){
     auto original=GetThreadDesktop(GetCurrentThreadId());HDESK desk{};
     int error=0;
     try{
-        check(CopyFileW(preview?L"work\\native\\preview\\Restly.exe":L"release\\Restly.exe",exe.c_str(),FALSE),"test copy");
+        check(CopyFileW(sourceExe,exe.c_str(),FALSE),"test copy");
         const wstring settings=dir+restly::configName;
         if(isolate){
             desktop=L"RestlyBench-"+to_wstring(GetCurrentProcessId());

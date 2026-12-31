@@ -4,5 +4,10 @@
 /tests/native/*.cpp text eol=lf
 /assets/windows/tones/*.txt -text whitespace=cr-at-eol
 /assets/windows/tones/*.wav binary
+/assets/windows/reading/*.txt -text whitespace=cr-at-eol
+# 上游文楷许可第 22 行自带行末空格，保持嵌入程序的许可原件逐字节一致。
+/assets/windows/reading/OFL-WenKai.txt whitespace=cr-at-eol,-blank-at-eol
+/assets/windows/reading/*.otf binary
+/assets/windows/reading/*.ttf binary
 /assets/windows/*.rlv binary
 /release/*.exe binary

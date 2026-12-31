@@ -38,6 +38,8 @@ try {
     }
     Invoke-RestlyStep 'windres.exe' @('-I','src','-c','65001','--input','src/app.rc','--output','work/native/app.o','-O','coff')
     if ($Test) {
+        New-RestlyExecutable tests/native/quotes.cpp work/native/quotes.exe
+        Invoke-RestlyStep './work/native/quotes.exe'
         New-RestlyExecutable tests/native/core.cpp work/native/core.exe
         Invoke-RestlyStep './work/native/core.exe'
         New-RestlyExecutable tests/native/platform.cpp work/native/platform.exe @('work/native/app.o','-municode','-lversion','-lshell32','-luuid','-lole32')
@@ -53,6 +55,7 @@ try {
     }
     $target='work/native/Restly.exe'
     if($DevBuild){ $flags+='-g' }else{ $flags+='-s' }
+    if($Preview){ $flags+='-DRESTLY_TRIAL' }
     New-RestlyExecutable src/main.cpp $target (@('-municode','-mwindows','work/native/app.o')+$desktop+$media)
     $testArgs=@()
     if(-not $DevBuild) {
@@ -73,12 +76,14 @@ try {
             Invoke-RestlyStep './work/native/check-ui.exe' (@('--r5')+$testArgs)
             Invoke-RestlyStep './work/native/check-ui.exe' (@('--navigation')+$testArgs)
             Invoke-RestlyStep './work/native/check-ui.exe' (@('--card-timing')+$testArgs)
+            Invoke-RestlyStep './work/native/check-ui.exe' (@('--reading')+$testArgs)
         }
         if ($ClockTest) {
             Invoke-RestlyStep './work/native/check-ui.exe' (@('--clock')+$testArgs)
             Invoke-RestlyStep './work/native/check-ui.exe' (@('--early-clock')+$testArgs)
             Invoke-RestlyStep './work/native/check-ui.exe' (@('--quiet-clock')+$testArgs)
             Invoke-RestlyStep './work/native/check-ui.exe' (@('--daily-clock')+$testArgs)
+            Invoke-RestlyStep './work/native/check-ui.exe' (@('--reading-clock')+$testArgs)
         }
     }
     if ($Measure) {

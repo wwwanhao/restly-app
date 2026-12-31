@@ -23,6 +23,14 @@ TONE_FIRST RCDATA "assets/windows/tones/536113.wav"
 406 RCDATA "assets/windows/tones/202230.wav"
 TONE_CREDITS RCDATA "assets/windows/tones/来源.txt"
 
+BOOK_FONT RCDATA "assets/windows/reading/RestlyBook.otf"
+DISPLAY_FONT RCDATA "assets/windows/reading/RestlyDisplay.otf"
+INK_FONT RCDATA "assets/windows/reading/RestlyInk.ttf"
+BOOK_LICENSE RCDATA "assets/windows/reading/OFL-SourceHan.txt"
+INK_LICENSE RCDATA "assets/windows/reading/OFL-WenKai.txt"
+BOOK_SEA RCDATA "assets/windows/reading-sea.png"
+BOOK_TAPE RCDATA "assets/windows/reading-tape.png"
+
 1 VERSIONINFO
  FILEVERSION RESTLY_VERSION_NUMBER
  PRODUCTVERSION RESTLY_VERSION_NUMBER

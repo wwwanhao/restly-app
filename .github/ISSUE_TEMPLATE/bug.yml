@@ -5,12 +5,12 @@ body:
     attributes:
       value: |
         这里的内容会公开。安全问题请通过[安全页面](https://github.com/wwwanhao/restly-app/security)私下报告。
-        请用示例提醒代替私人内容，遮住截图里的用户名和路径，无需上传 Restly.ini。
+        请用虚构的提醒和摘录复现，遮住截图里的用户名与路径。请勿上传 Restly.ini 或 Restly-Quotes.ini。
   - type: input
     id: versions
     attributes:
       label: 小憩和 Windows 版本
-      placeholder: 例如小憩 1.1.0，Windows 11 x64
+      placeholder: 例如小憩 1.2.0，Windows 11 x64
     validations:
       required: true
   - type: textarea

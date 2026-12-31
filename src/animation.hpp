@@ -139,7 +139,7 @@ void Animation::paintSky(Canvas& c,bool partial){
 void Animation::paintPostcard(Canvas& c,Box box){if(cat.frames)c.frame(cat,box);}
 void App::syncCat(){
     std::vector<int> kinds;
-    if(motion()&&prefs.scene&&toast.hwnd&&!card.leaving){
+    if(motion()&&prefs.scene&&toast.hwnd&&!card.eyeUntil&&!card.leaving){
         for(auto& r:card.rows){
             auto t=tasks.find(r.id);
             if(r.result==Act::None && t && t->icon<4 && std::find(kinds.begin(),kinds.end(),t->icon)==kinds.end())
@@ -152,7 +152,7 @@ void App::syncCat(){
 void App::updateAnimation(){
     const bool enabled=sceneOn();
     const bool sceneVisible=enabled&&windowScene();
-    const bool showCat=enabled&&toast.visible()&&!card.leaving&&card.receipt.empty();
+    const bool showCat=enabled&&!card.quote&&toast.visible()&&!card.leaving&&card.receipt.empty();
     if(!sceneVisible&&!showCat){
         if(animation.media.sample||animation.decoding||animation.catTime>=0)animation.release();
     }else{
@@ -166,7 +166,7 @@ void App::updateAnimation(){
     bool sea=!animation.failed&&sceneVisible&&prefs.ambient;
     bool sliding=motion()&&toast.visible()&&(card.leaving||Ms(GetTickCount64())-card.born<330);
     bool controls=motion()&&windowScene()&&(main.switching||hintStart);
-    UINT delay=(actor||sliding||controls)?15:sea?30:toast.visible()?80:0;
+    UINT delay=(actor||sliding||controls)?15:sea?30:toast.visible()?(card.quote?(card.total?240:0):80):0;
     if(delay!=frameDelay){
         if(delay){
             if(!frameDelay)animation.last=GetTickCount64();
@@ -185,8 +185,8 @@ void App::animate(){
         main.redraw();
     }
     const bool enabled=sceneOn();
-    if(enabled&&(windowScene()||toast.visible())){
-        bool changed=animation.update(clock,windowScene(),toast.visible(),prefs.ambient);
+    if(enabled&&(windowScene()||(!card.quote&&toast.visible()))){
+        bool changed=animation.update(clock,windowScene(),!card.quote&&toast.visible(),prefs.ambient);
         if(changed){
             if(windowScene()){
                 RECT dirty{0,main.px(225),main.px(337),main.px(540)};

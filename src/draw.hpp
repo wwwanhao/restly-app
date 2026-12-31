@@ -52,9 +52,26 @@ struct Picture {
         return bitmap.get();
     }
 };
-enum class Face {ui, number, title, counter};
+enum class Face {ui, number, title, counter, book, display, credit, symbol};
+struct BookFont {
+    HANDLE handle=nullptr;
+    bool attempted=false;
+    bool load(int id){
+        if(!attempted){
+            attempted=true;
+            Blob font(id);DWORD count=0;
+            if(font.data)handle=AddFontMemResourceEx(const_cast<uint8_t*>(font.data),font.bytes,nullptr,&count);
+        }
+        return handle!=nullptr;
+    }
+    void clear(){
+        if(handle)RemoveFontMemResourceEx(handle);
+        attempted=false;handle=nullptr;
+    }
+};
 struct Art {
     std::map<int,Picture> images;
+    BookFont books[3];
     std::map<std::tuple<int,int,Face>,HFONT> fonts;
     ULONG_PTR token=0;
     void begin(){
@@ -68,6 +85,12 @@ struct Art {
         if(!h){
             const wchar_t* name=face==Face::counter?L"Segoe UI Light":
                 face==Face::title?L"SimSun":L"Microsoft YaHei UI";
+            if(face==Face::symbol)name=L"Segoe MDL2 Assets";
+            if(face==Face::book||face==Face::display||face==Face::credit){
+                int index=int(face)-int(Face::book);
+                const wchar_t* names[]={L"RestlyBook",L"RestlyDisplay",L"RestlyInk"};
+                name=books[index].load(BOOK_FONT+index)?names[index]:L"SimSun";
+            }
             h=CreateFontW(-height,0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_TT_PRECIS,CLIP_DEFAULT_PRECIS,
                           CLEARTYPE_QUALITY,DEFAULT_PITCH,name);
         }
@@ -76,6 +99,7 @@ struct Art {
     void clear(){
         for(auto &f:fonts)if(f.second)DeleteObject(f.second);
         fonts.clear();images.clear();
+        for(auto& book:books)book.clear();
         if(token){Gdiplus::GdiplusShutdown(token);token=0;}
     }
     ~Art(){clear();}

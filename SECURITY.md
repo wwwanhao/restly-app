@@ -4,7 +4,7 @@
 
 1. 登录 GitHub，打开[小憩的安全页面](https://github.com/wwwanhao/restly-app/security)。
 2. 选择 **Report a vulnerability**，在私密表单中写明小憩版本、Windows 版本、影响范围和复现步骤。如果涉及下载包，请附上来源和 SHA-256。
-3. 用虚构提醒复现。请移除截图中的用户名、路径和私人内容，勿发送完整的 `Restly.ini`、令牌、密码或密钥。
+3. 用虚构提醒复现。请移除截图中的用户名、路径和私人内容，请勿发送 `Restly.ini`、`Restly-Quotes.ini`、私人摘录、令牌、密码或密钥。
 
 如果看不到私密报告按钮，可在公开 Issue 中只询问私下联系方式。请等到有私密渠道后再提供详情。
 

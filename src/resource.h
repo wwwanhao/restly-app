@@ -1,6 +1,6 @@
 #pragma once
-#define RESTLY_VERSION_NUMBER 1,1,0,0
-#define RESTLY_VERSION_TEXT "1.1.0"
+#define RESTLY_VERSION_NUMBER 1,2,0,0
+#define RESTLY_VERSION_TEXT "1.2.0"
 #define APP_ICON 101
 #define PAUSED_ICON 102
 #define ART_BASE 201
@@ -15,3 +15,10 @@
 #define FILM_POSE 306
 #define TONE_FIRST 401
 #define TONE_CREDITS 407
+#define BOOK_FONT 501
+#define DISPLAY_FONT 502
+#define INK_FONT 503
+#define BOOK_LICENSE 504
+#define INK_LICENSE 505
+#define BOOK_SEA 506
+#define BOOK_TAPE 507

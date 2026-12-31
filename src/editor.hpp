@@ -10,15 +10,17 @@ inline Box fieldBox(int id){
         case Threshold:return {636,157,76,39};
         case QuietFrom:return {372,417,82,36};
         case QuietTo:return {496,417,82,36};
+        case Search:return {370,118,438,36};
     }
     return {};
 }
 void View::textField(int id,Box outer,const Str& initial,int max,bool numeric,bool multi){
     const int pad=fieldPadding(id,outer);
-    Box b{outer.x+9,outer.y+pad,outer.w-18,outer.h-2*pad};
+    Box b{outer.x+9,outer.y+pad,fieldWidth(id,outer),outer.h-2*pad};
     DWORD style=WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_NOHIDESEL|(numeric?ES_NUMBER:0)|
         (multi?ES_MULTILINE|ES_AUTOVSCROLL|ES_WANTRETURN:ES_AUTOHSCROLL);
     if(id==Location)style|=ES_READONLY;
+    if(id==Excerpt)style|=WS_VSCROLL;
     HWND edit=CreateWindowExW(0,L"EDIT",initial.c_str(),style,px(b.x),px(b.y),px(b.w),px(b.h),hwnd,
         reinterpret_cast<HMENU>(INT_PTR(id)),app.instance,nullptr);
     if(!edit)return;
@@ -27,7 +29,22 @@ void View::textField(int id,Box outer,const Str& initial,int max,bool numeric,bo
     SendMessageW(edit,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,0);
     SendMessageW(edit,EM_SETLIMITTEXT,max,0);
     if(id==Location)fitLocation();
+    if(id==Excerpt)fitExcerpt();
     InvalidateRect(edit,nullptr,TRUE);
+}
+// 仅显示完整行，让原生编辑框滚动时也不会在底边切掉半行正文。
+void View::fitExcerpt(){
+    HWND edit=input(Excerpt);
+    if(!edit)return;
+    RECT r{};GetClientRect(edit,&r);
+    HDC dc=GetDC(edit);
+    auto old=SelectObject(dc,reinterpret_cast<HFONT>(SendMessageW(edit,WM_GETFONT,0,0)));
+    TEXTMETRICW tm{};GetTextMetricsW(dc,&tm);
+    SelectObject(dc,old);ReleaseDC(edit,dc);
+    if(tm.tmHeight<=0||tm.tmHeight>r.bottom)return;
+    const int spare=r.bottom%tm.tmHeight;
+    r.top=spare/2;r.bottom-=spare-r.top;
+    SendMessageW(edit,EM_SETRECT,0,LPARAM(&r));
 }
 // 普通路径在纸条上居中，较长的路径按实际行数换行，超高时允许滚动和复制。
 void View::fitLocation(){
@@ -58,6 +75,10 @@ void View::clearFields(){
     for(auto f:fields)if(IsWindow(f.h))DestroyWindow(f.h);
     fields.clear();loading=false;
 }
+void View::searchCue(){
+    Str hint=L"在「"+Str(reading::Shelf::tabs[app.shelf.tab])+L"」中搜索正文、作者或篇名";
+    if(auto field=input(Search))SendMessageW(field,EM_SETCUEBANNER,TRUE,LPARAM(hint.c_str()));
+}
 void View::buildFields(){
     clearFields();
     if(!hwnd)return;
@@ -74,6 +95,10 @@ void View::buildFields(){
         SendMessageW(input(Title),EM_SETCUEBANNER,TRUE,LPARAM(L"例如，放松肩颈"));
         SendMessageW(input(Note),EM_SETCUEBANNER,TRUE,LPARAM(L"写一句提醒自己的话"));
     }else if(kind==Kind::Main){
+        if(app.page==Page::Shelf){
+            addInput(Search,app.shelf.query,80);
+            searchCue();
+        }
         if(app.page==Page::Look)addInput(Duration,num(prefs.seconds),3,true);
         if(app.page==Page::Quiet){
             if(prefs.idle)addInput(Threshold,num(prefs.idleMinutes),3,true);
@@ -82,7 +107,7 @@ void View::buildFields(){
     loading=false;redraw();
 }
 void View::acceptField(int id){
-    if(loading||app.closing||kind!=Kind::Main||!input(id))return;
+    if(loading||app.closing||kind!=Kind::Main||!input(id)||(id!=Duration&&id!=Threshold))return;
     auto& opt=app.prefs;
     auto field=[id](Options& p)->int&{
         return id==Duration?p.seconds:p.idleMinutes;
